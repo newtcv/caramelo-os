@@ -19,13 +19,13 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 120
-    
     strategy:
       matrix:
         desktop: [gnome, kde]
       fail-fast: false
+      max-parallel: 1
     
     steps:
       - name: Checkout

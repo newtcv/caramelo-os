@@ -191,13 +191,13 @@ setup_desktop() {
             ark \
             kcalc \
             kcharselect \
-            spectacle \
+            kde-spectacle \
             kinfocenter \
-            systemsettings5 \
+            systemsettings \
             plasma-discover \
             plasma-discover-backend-flatpak \
             sddm \
-            breeze-theme \
+            breeze \
             oxygen-cursor-theme \
             oxygen-icon-theme \
             kde-config-gtk-style
