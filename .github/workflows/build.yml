@@ -11,7 +11,7 @@ on:
       desktop:
         description: 'Desktop variant'
         required: true
-        default: 'gnome'
+        default: 'kde'
         type: choice
         options:
           - gnome
