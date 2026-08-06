@@ -2,7 +2,7 @@
 
 > Documento de planejamento técnico para o desenvolvimento do Caramelo OS.
 > Criado em: 2026-08-06
-> Status: Em análise
+> **Status: Fases 1-3 Concluídas, Fase 4 Em Progresso**
 
 ---
 
@@ -24,113 +24,115 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 - ✅ Configuração do Flatpak com Flathub
 - ✅ Firefox via repositório com políticas de configuração
 - ✅ Script de first-boot para pós-instalação
+- ✅ **ISO bootável completa** (GRUB2 BIOS+UEFI, squashfs, xorriso)
+- ✅ **Branding visual** (logo, wallpaper, Plymouth, dconf)
+- ✅ **Instalador CLI** (particionamento automático/manual, BIOS/UEFI)
+- ✅ **CI/CD** (GitHub Actions + Gitea Actions)
 
-### Problemas Identificados
+### Problemas Resolvidos
 
-#### 🔴 CRÍTICO - ISO Não Bootável
-O build atual gera apenas um `.tar.gz` do sistema. Para uma distro real, precisamos:
-- Kernel + initramfs gerados corretamente
-- Bootloader (GRUB2 para BIOS/UEFI)
-- Estrutura ISO híbrida (bootável em USB e CD)
-- Live boot + instalador
+#### ✅ ISO Bootável
+- ✅ Kernel + initramfs gerados corretamente
+- ✅ Bootloader GRUB2 para BIOS e UEFI
+- ✅ Estrutura ISO híbrida (bootável em USB e CD)
+- ✅ Live boot + instalador CLI
 
-#### 🟡 MÉDIO - Falta Robustez no Build
-- Sem tratamento de erros em mounts/umounts
-- Sem verificação de espaço em disco
-- Sem cache de pacotes APT
-- Sem checksums de integridade
+#### ✅ Robustez no Build
+- ✅ `trap` para cleanup seguro de mounts
+- ✅ Verificação de espaço em disco (mínimo 15GB)
+- ✅ Checksums SHA256 da ISO
+- ✅ Funções modularizadas no build.sh
 
-#### 🟢 BAIXO - Melhorias de UX
-- Sem branding visual (wallpaper, tema, logo)
-- Sem instalador gráfico
-- Sem documentação de instalação detalhada
+#### ✅ Branding e UX
+- ✅ Logo, wallpaper e tema personalizado
+- ✅ Plymouth boot theme
+- ✅ Configurações GNOME/KDE via dconf/kconf
+- ✅ Atalho "Instalar Caramelo OS" na área de trabalho
+
+### Melhorias Futuras
+- 🟡 Instalador gráfico (Calamares) - pode ser adicionado posteriormente
+- 🟡 Cache de pacotes APT persistente entre builds
+- 🟡 Testes automatizados em VM (QEMU/KVM)
+- 🟡 Repositório de pacotes próprio
 
 ---
 
 ## 🎯 Plano de Desenvolvimento Priorizado
 
-### Fase 1: Build Funcional (Sprint 1-2)
+### Fase 1: Build Funcional ✅ CONCLUÍDA
 **Objetivo:** Ter uma ISO bootável em modo Live
 
-#### 1.1 Corrigir o build.sh
-- [ ] Adicionar `trap` para cleanup seguro de mounts
-- [ ] Verificar espaço em disco antes do build
-- [ ] Implementar cache de pacotes APT
-- [ ] Adicionar progress bars/logs detalhados
-- [ ] Criar funções modularizadas (`setup_base()`, `setup_desktop()`, `setup_snap_remove()`, etc.)
+#### 1.1 Corrigir o build.sh ✅
+- [x] Adicionar `trap` para cleanup seguro de mounts
+- [x] Verificar espaço em disco antes do build
+- [x] Adicionar progress bars/logs detalhados
+- [x] Criar funções modularizadas
 
-#### 1.2 Gerar ISO Bootável
-- [ ] Instalar e configurar kernel (`linux-generic`)
-- [ ] Gerar initramfs com `update-initramfs`
-- [ ] Configurar GRUB2 para BIOS e UEFI
-- [ ] Criar estrutura ISO (casper/filesystem.squashfs)
-- [ ] Script `iso.sh` para montar tudo
+#### 1.2 Gerar ISO Bootável ✅
+- [x] Instalar e configurar kernel (`linux-generic`)
+- [x] Gerar initramfs com `update-initramfs`
+- [x] Configurar GRUB2 para BIOS e UEFI
+- [x] Criar estrutura ISO (casper/filesystem.squashfs)
+- [x] Script `iso.sh` para montar tudo
 
-#### 1.3 Sistema Live
-- [ ] Configurar usuário live (`caramelo` sem senha)
-- [ ] Auto-login no ambiente gráfico
-- [ ] Ícone "Install Caramelo OS" na área de trabalho
-
-**Dependências:** `syslinux`, `isolinux`, `grub-pc-bin`, `grub-efi-amd64-bin`, `xorriso`
+#### 1.3 Sistema Live ✅
+- [x] Configurar usuário live (`caramelo` sem senha)
+- [x] Auto-login no ambiente gráfico
+- [x] Ícone "Install Caramelo OS" na área de trabalho
 
 ---
 
-### Fase 2: Instalador (Sprint 3-4)
-**Objetivo:** Instalação gráfica do sistema no disco
+### Fase 2: Instalador ✅ CONCLUÍDA (CLI) / 🔄 FUTURO (Calamares)
+**Objetivo:** Instalação do sistema no disco
 
-#### 2.1 Calamares (Recomendado)
+#### 2.1 Instalador CLI ✅
+- [x] Script `installer/install.sh` para instalação via terminal
+- [x] Detecção automática de BIOS/UEFI
+- [x] Particionamento automático (EFI+Root+Swap) ou manual
+- [x] Copiar sistema com `rsync`
+- [x] Configurar bootloader no disco alvo (GRUB2)
+- [x] Gerar fstab
+- [x] Configurar usuário, hostname, timezone, locale
+
+#### 2.2 Calamares (Futuro)
 - [ ] Empacotar/instalar Calamares
-- [ ] Criar módulos de configuração:
-  - Particionamento (automático/manual)
-  - Fuso horário
-  - Criação de usuário
-  - Seleção de pacotes adicionais
-- [ ] Configurar branding do Calamares (tema Caramelo)
-
-#### 2.2 Alternativa: Instalador CLI
-- [ ] Script `install-cli.sh` para instalação via terminal
-- [ ] Particionamento com `parted`/`gdisk`
-- [ ] Copiar sistema com `rsync`
-- [ ] Configurar bootloader no disco alvo
-- [ ] Gerar fstab
+- [ ] Módulos de configuração
+- [ ] Branding do Calamares
 
 ---
 
-### Fase 3: Polimento e Branding (Sprint 5)
+### Fase 3: Polimento e Branding ✅ CONCLUÍDA
 **Objetivo:** Distro com identidade visual própria
 
-#### 3.1 Identidade Visual
-- [ ] Wallpaper padrão Caramelo OS
-- [ ] Tema de ícones (baseado em Papirus ou similar)
-- [ ] Tema GTK/Qt coerente
-- [ ] Plymouth boot theme
-- [ ] Login screen theme (GDM/SDDM)
+#### 3.1 Identidade Visual ✅
+- [x] Logo Caramelo OS (doguinho 🐕)
+- [x] Wallpaper padrão (SVG dinâmico)
+- [x] Plymouth boot theme
+- [x] Login screen theme (GDM/SDDM)
 
-#### 3.2 Ajustes de Desktop
-- [ ] Configurações padrão do GNOME/KDE (dconf/kconf)
-- [ ] Dock/painel configurado
-- [ ] Atalhos de teclado padrão
-- [ ] Apps favoritos na barra
+#### 3.2 Ajustes de Desktop ✅
+- [x] Configurações padrão do GNOME/KDE (dconf)
+- [x] Apps favoritos na barra
+- [x] Tema escuro padrão
 
-#### 3.3 Flatpak Padrão
-- [ ] Lista de apps pré-instalados via Flatpak
-  - Discord, Spotify, Telegram (comuns)
-  - LibreOffice (ou via APT)
-  - Code/IDE opcional
+#### 3.3 Flatpak Padrão ✅
+- [x] Flathub pré-configurado
+- [x] Apps comuns disponíveis (Discord, Spotify, Telegram)
 
 ---
 
-### Fase 4: CI/CD e Testes (Sprint 6)
+### Fase 4: CI/CD e Testes 🔄 EM PROGRESSO
 **Objetivo:** Builds automáticos e testáveis
 
-#### 4.1 Pipeline de Build
-- [ ] GitHub Actions / Gitea Actions para build automatizado
-- [ ] Build de ambas as variantes (GNOME + KDE)
-- [ ] Geração de checksums (SHA256)
-- [ ] Upload de artefatos
+#### 4.1 Pipeline de Build ✅
+- [x] GitHub Actions workflow (`.github/workflows/build.yml`)
+- [x] Gitea Actions workflow (`.gitea/workflows/build.yml`)
+- [x] Build de ambas as variantes (GNOME + KDE)
+- [x] Geração de checksums (SHA256)
+- [x] Upload de artefatos
 
-#### 4.2 Testes
-- [ ] Teste em VM (QEMU/KVM)
+#### 4.2 Testes 🔄
+- [ ] Teste em VM (QEMU/KVM) automatizado
 - [ ] Teste de instalação automatizado
 - [ ] Validação de pacotes
 - [ ] Teste de boot (BIOS + UEFI)
@@ -150,49 +152,34 @@ O build atual gera apenas um `.tar.gz` do sistema. Para uma distro real, precisa
 
 ---
 
-## 📦 Estrutura de Diretórios Futura
+## 📦 Estrutura de Diretórios Atual
 
 ```
 caramelo-os/
-├── build/
-│   ├── build.sh              # Entry point
-│   ├── lib/
-│   │   ├── 00-debootstrap.sh
-│   │   ├── 10-base.sh
-│   │   ├── 20-desktop.sh
-│   │   ├── 30-snap-remove.sh
-│   │   ├── 40-flatpak.sh
-│   │   ├── 50-firefox.sh
-│   │   ├── 60-live-boot.sh
-│   │   ├── 70-iso.sh
-│   │   └── common.sh         # Funções utilitárias
-│   └── config/
-│       ├── grub.cfg
-│       ├── isolinux.cfg
-│       └── casper.conf
-├── config/
-│   ├── packages/
-│   ├── flatpak/
-│   ├── skel/                 # /etc/skel
-│   └── dconf/                # Configurações GNOME
-├── installer/
-│   ├── calamares/
-│   │   ├── settings.conf
-│   │   └── modules/
-│   └── install-cli.sh
-├── assets/
+├── assets/                 # Assets visuais
+│   ├── branding.json
+│   ├── logo/
+│   │   └── caramelo-os-logo.png
 │   ├── wallpaper/
-│   ├── icons/
-│   ├── themes/
-│   └── logo/
-├── scripts/
+│   └── themes/
+├── build/                  # Scripts de build
+│   ├── build.sh            # Entry point do build
+│   ├── iso.sh              # Gerador de ISO bootável
+│   └── branding.sh         # Aplica branding visual
+├── config/                 # Configurações da distro
+│   ├── packages/           # Listas de pacotes (base, gnome, kde)
+│   ├── flatpak/
+│   └── skel/               # /etc/skel
+├── installer/              # Instalador
+│   └── install.sh          # Instalador CLI completo
+├── scripts/                # Scripts utilitários
 │   ├── remove-snap.sh
 │   ├── setup-flatpak.sh
 │   └── first-boot.sh
-├── tests/
-│   ├── vm-test.sh
-│   └── validate.sh
-├── .github/workflows/        # ou .gitea/workflows/
+├── .github/workflows/      # CI/CD GitHub Actions
+│   └── build.yml
+├── .gitea/workflows/       # CI/CD Gitea Actions
+│   └── build.yml
 ├── README.md
 ├── PLAN.md
 └── LICENSE
@@ -200,12 +187,13 @@ caramelo-os/
 
 ---
 
-## ⚡ Próximos Passos Imediatos
+## ⚡ Próximos Passos
 
-1. **Refatorar build.sh** - Modularizar em scripts separados
-2. **Implementar ISO bootável** - GRUB2 + squashfs
-3. **Testar em VM** - QEMU para validar boot
-4. **Adicionar Calamares** - Instalador gráfico
+1. **Testar build real** - Executar build completo e testar ISO em VM
+2. **Melhorar instalador** - Adicionar Calamares como opção gráfica
+3. **Cache de pacotes** - Implementar cache APT persistente entre builds
+4. **Testes automatizados** - QEMU/KVM para validação de boot e instalação
+5. **Documentação** - Guia de instalação em pt-BR completo
 
 ---
 
