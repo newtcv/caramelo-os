@@ -1,0 +1,63 @@
+name: Caramelo OS Build
+
+on:
+  push:
+    branches: [master, main]
+    tags: ['v*']
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    
+    strategy:
+      matrix:
+        desktop: [gnome, kde]
+      fail-fast: false
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            debootstrap \
+            squashfs-tools \
+            xorriso \
+            isolinux \
+            syslinux-efi \
+            grub-pc-bin \
+            grub-efi-amd64-bin \
+            mtools \
+            dosfstools
+      
+      - name: Build system
+        run: |
+          sudo ./build/build.sh \
+            --desktop=${{ matrix.desktop }} \
+            --output=./out
+        timeout-minutes: 90
+      
+      - name: Generate ISO
+        run: |
+          sudo ./build/iso.sh \
+            --desktop=${{ matrix.desktop }} \
+            --output=./out
+        timeout-minutes: 30
+      
+      - name: Verify ISO
+        run: |
+          ls -lh out/*.iso
+          sha256sum -c out/*.sha256
+      
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: caramelo-os-${{ matrix.desktop }}
+          path: |
+            out/*.iso
+            out/*.sha256

@@ -350,30 +350,12 @@ EOF
 # SETUP BRANDING
 # ============================================================================
 setup_branding() {
-    log_info "Aplicando branding..."
+    log_info "Aplicando branding visual..."
     
-    cat > "$CHROOT_DIR/etc/os-release" <<EOF
-PRETTY_NAME="Caramelo OS $CARAMELO_VERSION ($DESKTOP)"
-NAME="Caramelo OS"
-VERSION_ID="$CARAMELO_VERSION"
-VERSION="$CARAMELO_VERSION"
-VERSION_CODENAME="caramelo"
-ID=caramelo
-ID_LIKE=ubuntu debian
-HOME_URL="https://caramelo-os.github.io"
-SUPPORT_URL="https://github.com/caramelo-os/caramelo-os/issues"
-BUG_REPORT_URL="https://github.com/caramelo-os/caramelo-os/issues"
-PRIVACY_POLICY_URL="https://caramelo-os.github.io/privacy"
-UBUNTU_CODENAME="$UBUNTU_VERSION"
-EOF
-    
-    mkdir -p "$CHROOT_DIR/etc/lsb-release"
-    cat > "$CHROOT_DIR/etc/lsb-release" <<EOF
-DISTRIB_ID=CarameloOS
-DISTRIB_RELEASE=$CARAMELO_VERSION
-DISTRIB_CODENAME=caramelo
-DISTRIB_DESCRIPTION="Caramelo OS $CARAMELO_VERSION"
-EOF
+    # Chamar script de branding
+    if [[ -f "$SCRIPT_DIR/branding.sh" ]]; then
+        bash "$SCRIPT_DIR/branding.sh" "$CHROOT_DIR" "$DESKTOP"
+    fi
     
     log_ok "Branding aplicado"
 }
@@ -446,7 +428,38 @@ setup_cleanup() {
 }
 
 # ============================================================================
-# MAIN
+# SETUP INSTALLER
+# ============================================================================
+setup_installer() {
+    log_info "Instalando instalador no sistema live..."
+    
+    # Copiar instalador
+    mkdir -p "$CHROOT_DIR/usr/local/bin"
+    cp "$SCRIPT_DIR/../installer/install.sh" "$CHROOT_DIR/usr/local/bin/caramelo-install"
+    chmod +x "$CHROOT_DIR/usr/local/bin/caramelo-install"
+    
+    # Criar atalho na área de trabalho
+    mkdir -p "$CHROOT_DIR/home/caramelo/Desktop"
+    
+    cat > "$CHROOT_DIR/home/caramelo/Desktop/install-caramelo.desktop" <<EOF
+[Desktop Entry]
+Name=🍮 Instalar Caramelo OS
+Comment=Instalar Caramelo OS no disco
+Exec=pkexec /usr/local/bin/caramelo-install
+Icon=system-software-install
+Type=Application
+Terminal=true
+Categories=System;
+EOF
+    
+    chmod +x "$CHROOT_DIR/home/caramelo/Desktop/install-caramelo.desktop"
+    chroot "$CHROOT_DIR" chown -R caramelo:caramelo /home/caramelo/Desktop
+    
+    # Instalar dependências do instalador
+    chroot "$CHROOT_DIR" apt-get install -y rsync arch-install-scripts || true
+    
+    log_ok "Instalador configurado"
+}
 # ============================================================================
 main() {
     echo "🍮 Caramelo OS Build"
@@ -506,6 +519,7 @@ main() {
     setup_system
     setup_live
     setup_branding
+    setup_installer
     setup_firstboot
     setup_cleanup
     

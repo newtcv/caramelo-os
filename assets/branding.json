@@ -1,0 +1,10 @@
+{
+    "branding": {
+        "name": "Caramelo OS",
+        "version": "0.1.0",
+        "description": "Sistema Operacional baseado em Ubuntu",
+        "url": "https://caramelo-os.github.io",
+        "logo": "/usr/share/pixmaps/caramelo-os-logo.png",
+        "icon": "/usr/share/pixmaps/caramelo-os-logo.png"
+    }
+}
