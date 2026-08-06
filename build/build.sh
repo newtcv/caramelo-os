@@ -29,9 +29,12 @@ log_ok()   { echo -e "${GREEN}[OK]${NC}   $*"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_err()  { echo -e "${RED}[ERR]${NC}  $*" >&2; }
 
-# Verificar espaço em disco (mínimo 14GB)
+# Verificar espaço em disco
 check_disk_space() {
     local required_gb=14
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+        required_gb=12
+    fi
     local available_kb
     available_kb=$(df -P "$OUTPUT_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || df -P "$PROJECT_ROOT" | awk 'NR==2 {print $4}')
     local available_gb=$((available_kb / 1024 / 1024))
@@ -90,7 +93,11 @@ setup_base() {
     mount --bind /run "$CHROOT_DIR/run"
     
     # Network
-    cp /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf"
+    if [[ /etc/resolv.conf -ef "$CHROOT_DIR/etc/resolv.conf" ]]; then
+        log_warn "resolv.conf já aponta para o mesmo arquivo; pulando cópia."
+    else
+        cp /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf"
+    fi
     
     # Repositórios
     cat > "$CHROOT_DIR/etc/apt/sources.list" <<EOF
@@ -124,7 +131,6 @@ EOF
         celluloid \
         build-essential \
         casper \
-        lupin-casper \
         discover \
         laptop-detect \
         os-prober
@@ -240,7 +246,7 @@ setup_flatpak() {
     
     chroot "$CHROOT_DIR" flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
     
-    mkdir -p "$CHROOT_DIR/etc/flatpak"
+    mkdir -p "$CHROOT_DIR/etc/flatpak/remotes.d"
     cat > "$CHROOT_DIR/etc/flatpak/remotes.d/flathub.flatpakrepo" <<EOF
 [Flatpak Repo]
 Title=Flathub
