@@ -131,7 +131,6 @@ EOF
         celluloid \
         build-essential \
         casper \
-        lupin-casper \
         discover \
         laptop-detect \
         os-prober
