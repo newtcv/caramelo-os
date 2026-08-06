@@ -43,7 +43,7 @@ sudo apt-get install -y \
 #### 1. Clonar o repositório
 
 ```bash
-git clone http://10.0.0.16:3000/levi/caramelo-os.git
+git clone https://github.com/newtcv/caramelo-os.git
 cd caramelo-os
 ```
 
