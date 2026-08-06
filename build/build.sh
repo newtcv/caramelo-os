@@ -90,7 +90,11 @@ setup_base() {
     mount --bind /run "$CHROOT_DIR/run"
     
     # Network
-    cp /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf"
+    if [[ /etc/resolv.conf -ef "$CHROOT_DIR/etc/resolv.conf" ]]; then
+        log_warn "resolv.conf já aponta para o mesmo arquivo; pulando cópia."
+    else
+        cp /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf"
+    fi
     
     # Repositórios
     cat > "$CHROOT_DIR/etc/apt/sources.list" <<EOF
