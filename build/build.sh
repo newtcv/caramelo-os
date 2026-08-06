@@ -29,9 +29,12 @@ log_ok()   { echo -e "${GREEN}[OK]${NC}   $*"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_err()  { echo -e "${RED}[ERR]${NC}  $*" >&2; }
 
-# Verificar espaço em disco (mínimo 14GB)
+# Verificar espaço em disco
 check_disk_space() {
     local required_gb=14
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+        required_gb=12
+    fi
     local available_kb
     available_kb=$(df -P "$OUTPUT_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || df -P "$PROJECT_ROOT" | awk 'NR==2 {print $4}')
     local available_gb=$((available_kb / 1024 / 1024))
