@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 # Caramelo OS Build Script
 # Uso: sudo ./build.sh --desktop=[gnome|kde] --output=/path/to/iso
@@ -14,227 +14,252 @@ ARCH="amd64"
 UBUNTU_VERSION="noble"  # 24.04
 CARAMELO_VERSION="0.1.0"
 
-# Parse args
-while [[ $# -gt 0 ]]; do
-    case $1 in
-        --desktop=*)
-            DESKTOP="${1#*=}"
-            shift
-            ;;
-        --output=*)
-            OUTPUT_DIR="${1#*=}"
-            shift
-            ;;
-        --arch=*)
-            ARCH="${1#*=}"
-            shift
-            ;;
-        *)
-            echo "Uso: $0 --desktop=[gnome|kde] --output=/path"
-            exit 1
-            ;;
-    esac
-done
-
-echo "🍮 Caramelo OS Build"
-echo "   Desktop: $DESKTOP"
-echo "   Arch: $ARCH"
-echo "   Ubuntu Base: $UBUNTU_VERSION"
-echo "   Output: $OUTPUT_DIR"
-echo ""
-
-# Diretórios de trabalho
-WORK_DIR="$OUTPUT_DIR/work"
-CHROOT_DIR="$WORK_DIR/chroot"
-ISO_DIR="$WORK_DIR/iso"
-
-mkdir -p "$OUTPUT_DIR" "$WORK_DIR" "$CHROOT_DIR" "$ISO_DIR"
+# Cores
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
 
 # ============================================================================
-# 1. CRIAR BASE COM DEBOOTSTRAP
+# UTILITÁRIOS
 # ============================================================================
-echo "📦 Criando base do sistema com debootstrap..."
-if [[ ! -d "$CHROOT_DIR/bin" ]]; then
-    debootstrap --arch="$ARCH" "$UBUNTU_VERSION" "$CHROOT_DIR" http://archive.ubuntu.com/ubuntu/
-fi
+log_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
+log_ok()   { echo -e "${GREEN}[OK]${NC}   $*"; }
+log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
+log_err()  { echo -e "${RED}[ERR]${NC}  $*" >&2; }
 
-# Montar sistemas de arquivos necessários
-mount --bind /dev "$CHROOT_DIR/dev"
-mount --bind /proc "$CHROOT_DIR/proc"
-mount --bind /sys "$CHROOT_DIR/sys"
-mount --bind /run "$CHROOT_DIR/run"
+# Verificar espaço em disco (mínimo 15GB)
+check_disk_space() {
+    local required_gb=15
+    local available_kb
+    available_kb=$(df -P "$OUTPUT_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || df -P "$PROJECT_ROOT" | awk 'NR==2 {print $4}')
+    local available_gb=$((available_kb / 1024 / 1024))
+    
+    if [[ $available_gb -lt $required_gb ]]; then
+        log_err "Espaço insuficiente: ${available_gb}GB disponível, ${required_gb}GB necessários."
+        exit 1
+    fi
+    log_ok "Espaço em disco: ${available_gb}GB disponível"
+}
 
-# Copiar resolv.conf para network dentro do chroot
-cp /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf"
+# Verificar dependências
+check_dependencies() {
+    local deps=("debootstrap" "chroot" "mksquashfs" "xorriso")
+    local missing=()
+    for dep in "${deps[@]}"; do
+        if ! command -v "$dep" &>/dev/null; then
+            missing+=("$dep")
+        fi
+    done
+    
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        log_err "Dependências faltando: ${missing[*]}"
+        log_info "Instale com: sudo apt-get install debootstrap squashfs-tools xorriso"
+        exit 1
+    fi
+    log_ok "Dependências OK"
+}
+
+# Cleanup seguro com trap
+cleanup() {
+    if [[ -n "${CHROOT_DIR:-}" && -d "$CHROOT_DIR" ]]; then
+        log_warn "Executando cleanup de mounts..."
+        umount -lf "$CHROOT_DIR/dev" 2>/dev/null || true
+        umount -lf "$CHROOT_DIR/proc" 2>/dev/null || true
+        umount -lf "$CHROOT_DIR/sys" 2>/dev/null || true
+        umount -lf "$CHROOT_DIR/run" 2>/dev/null || true
+        umount -lf "$CHROOT_DIR/tmp" 2>/dev/null || true
+    fi
+}
 
 # ============================================================================
-# 2. CONFIGURAR REPOSITÓRIOS
+# SETUP BASE
 # ============================================================================
-echo "📋 Configurando repositórios..."
-cat > "$CHROOT_DIR/etc/apt/sources.list" <<EOF
+setup_base() {
+    log_info "Criando base do sistema com debootstrap..."
+    
+    if [[ ! -d "$CHROOT_DIR/bin" ]]; then
+        debootstrap --arch="$ARCH" "$UBUNTU_VERSION" "$CHROOT_DIR" http://archive.ubuntu.com/ubuntu/
+    fi
+    
+    # Montar sistemas de arquivos
+    mount --bind /dev "$CHROOT_DIR/dev"
+    mount --bind /proc "$CHROOT_DIR/proc"
+    mount --bind /sys "$CHROOT_DIR/sys"
+    mount --bind /run "$CHROOT_DIR/run"
+    
+    # Network
+    cp /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf"
+    
+    # Repositórios
+    cat > "$CHROOT_DIR/etc/apt/sources.list" <<EOF
 deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION main restricted universe multiverse
 deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION-updates main restricted universe multiverse
 deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION-backports main restricted universe multiverse
 deb http://security.ubuntu.com/ubuntu/ $UBUNTU_VERSION-security main restricted universe multiverse
 EOF
-
-# ============================================================================
-# 3. INSTALAR PACOTES BASE
-# ============================================================================
-echo "🔧 Instalando pacotes base..."
-chroot "$CHROOT_DIR" apt-get update
-chroot "$CHROOT_DIR" apt-get install -y \
-    linux-generic \
-    systemd \
-    systemd-sysv \
-    sudo \
-    nano \
-    vim \
-    wget \
-    curl \
-    git \
-    htop \
-    neofetch \
-    flatpak \
-    gnome-software-plugin-flatpak \
-    firefox \
-    libreoffice \
-    thunderbird \
-    gimp \
-    vlc \
-    celluloid \
-    git \
-    build-essential
-
-# ============================================================================
-# 4. INSTALAR AMBIENTE DESKTOP
-# ============================================================================
-echo "🖥️ Instalando ambiente desktop: $DESKTOP..."
-
-if [[ "$DESKTOP" == "gnome" ]]; then
-    # GNOME Vanilla (sem apps Ubuntu)
+    
+    # Pacotes base
+    chroot "$CHROOT_DIR" apt-get update
     chroot "$CHROOT_DIR" apt-get install -y \
-        gnome-session \
-        gnome-shell \
-        gnome-terminal \
-        nautilus \
-        gnome-control-center \
-        gnome-settings-daemon \
-        gnome-calculator \
-        gnome-characters \
-        gnome-disk-utility \
-        gnome-system-monitor \
-        gnome-text-editor \
-        gnome-clocks \
-        gnome-weather \
-        gnome-screenshot \
-        eog \
-        evince \
-        file-roller \
-        gedit \
-        adwaita-icon-theme \
-        gnome-themes-extra \
-        mutter \
-        gdm3
-        
-    # Remover extensões Ubuntu
-    chroot "$CHROOT_DIR" apt-get autoremove -y \
-        gnome-shell-extension-ubuntu-dock \
-        gnome-shell-extension-ubuntu-appindicators \
-        yaru-theme-gnome-shell 2>/dev/null || true
-        
-    # Habilitar GDM
-    chroot "$CHROOT_DIR" systemctl enable gdm3
-
-elif [[ "$DESKTOP" == "kde" ]]; then
-    # KDE Plasma Vanilla
-    chroot "$CHROOT_DIR" apt-get install -y \
-        kde-plasma-desktop \
-        plasma-workspace \
-        plasma-desktop \
-        plasma-nm \
-        plasma-pa \
-        konsole \
-        dolphin \
-        kate \
-        gwenview \
-        okular \
-        ark \
-        kcalc \
-        kcharselect \
-        spectacle \
-        kinfocenter \
-        systemsettings5 \
-        plasma-discover \
-        plasma-discover-backend-flatpak \
-        sddm \
-        breeze-theme \
-        oxygen-cursor-theme \
-        oxygen-icon-theme \
-        kde-config-gtk-style
-        
-    # Remover apps KDE não-vanilla se existirem
-    chroot "$CHROOT_DIR" apt-get autoremove -y \
-        plasma-discover-backend-snap 2>/dev/null || true
-        
-    # Habilitar SDDM
-    chroot "$CHROOT_DIR" systemctl enable sddm
-fi
+        linux-generic \
+        systemd \
+        systemd-sysv \
+        sudo \
+        nano \
+        vim \
+        wget \
+        curl \
+        git \
+        htop \
+        neofetch \
+        flatpak \
+        gnome-software-plugin-flatpak \
+        firefox \
+        libreoffice \
+        thunderbird \
+        gimp \
+        vlc \
+        celluloid \
+        build-essential \
+        casper \
+        lupin-casper \
+        discover \
+        laptop-detect \
+        os-prober
+    
+    log_ok "Base do sistema criada"
+}
 
 # ============================================================================
-# 5. REMOVER SNAP COMPLETAMENTE
+# SETUP DESKTOP
 # ============================================================================
-echo "🚫 Removendo snap..."
+setup_desktop() {
+    log_info "Instalando ambiente desktop: $DESKTOP..."
+    
+    if [[ "$DESKTOP" == "gnome" ]]; then
+        chroot "$CHROOT_DIR" apt-get install -y \
+            gnome-session \
+            gnome-shell \
+            gnome-terminal \
+            nautilus \
+            gnome-control-center \
+            gnome-settings-daemon \
+            gnome-calculator \
+            gnome-characters \
+            gnome-disk-utility \
+            gnome-system-monitor \
+            gnome-text-editor \
+            gnome-clocks \
+            gnome-weather \
+            gnome-screenshot \
+            eog \
+            evince \
+            file-roller \
+            gedit \
+            adwaita-icon-theme \
+            gnome-themes-extra \
+            mutter \
+            gdm3
+            
+        chroot "$CHROOT_DIR" apt-get autoremove -y \
+            gnome-shell-extension-ubuntu-dock \
+            gnome-shell-extension-ubuntu-appindicators \
+            yaru-theme-gnome-shell 2>/dev/null || true
+            
+        chroot "$CHROOT_DIR" systemctl enable gdm3
+        
+    elif [[ "$DESKTOP" == "kde" ]]; then
+        chroot "$CHROOT_DIR" apt-get install -y \
+            kde-plasma-desktop \
+            plasma-workspace \
+            plasma-desktop \
+            plasma-nm \
+            plasma-pa \
+            konsole \
+            dolphin \
+            kate \
+            gwenview \
+            okular \
+            ark \
+            kcalc \
+            kcharselect \
+            spectacle \
+            kinfocenter \
+            systemsettings5 \
+            plasma-discover \
+            plasma-discover-backend-flatpak \
+            sddm \
+            breeze-theme \
+            oxygen-cursor-theme \
+            oxygen-icon-theme \
+            kde-config-gtk-style
+            
+        chroot "$CHROOT_DIR" apt-get autoremove -y \
+            plasma-discover-backend-snap 2>/dev/null || true
+            
+        chroot "$CHROOT_DIR" systemctl enable sddm
+    fi
+    
+    log_ok "Desktop $DESKTOP instalado"
+}
 
-# Parar e remover serviços snap
-chroot "$CHROOT_DIR" systemctl stop snapd snapd.socket snapd.seeded.service 2>/dev/null || true
-chroot "$CHROOT_DIR" systemctl disable snapd snapd.socket snapd.seeded.service 2>/dev/null || true
-
-# Remover pacotes snap
-chroot "$CHROOT_DIR" apt-get purge -y \
-    snapd \
-    ubuntu-report \
-    popularity-contest \
-    2>/dev/null || true
-
-# Limpar restos do snap
-rm -rf "$CHROOT_DIR/snap" "$CHROOT_DIR/var/snap" "$CHROOT_DIR/var/lib/snapd" "$CHROOT_DIR/var/cache/snapd" "$CHROOT_DIR/usr/lib/snapd" "$CHROOT_DIR/root/snap"
-
-# Prevenir reinstalação do snap
-mkdir -p "$CHROOT_DIR/etc/apt/preferences.d"
-cat > "$CHROOT_DIR/etc/apt/preferences.d/nosnap.pref" <<'EOF'
+# ============================================================================
+# SETUP SNAP REMOVE
+# ============================================================================
+setup_snap_remove() {
+    log_info "Removendo snap..."
+    
+    chroot "$CHROOT_DIR" systemctl stop snapd snapd.socket snapd.seeded.service 2>/dev/null || true
+    chroot "$CHROOT_DIR" systemctl disable snapd snapd.socket snapd.seeded.service 2>/dev/null || true
+    
+    chroot "$CHROOT_DIR" apt-get purge -y \
+        snapd \
+        ubuntu-report \
+        popularity-contest 2>/dev/null || true
+    
+    rm -rf "$CHROOT_DIR/snap" "$CHROOT_DIR/var/snap" "$CHROOT_DIR/var/lib/snapd" \
+           "$CHROOT_DIR/var/cache/snapd" "$CHROOT_DIR/usr/lib/snapd" "$CHROOT_DIR/root/snap"
+    
+    mkdir -p "$CHROOT_DIR/etc/apt/preferences.d"
+    cat > "$CHROOT_DIR/etc/apt/preferences.d/nosnap.pref" <<'EOF'
 Package: snapd
 Pin: release a=*
 Pin-Priority: -10
 EOF
+    
+    log_ok "Snap removido"
+}
 
 # ============================================================================
-# 6. CONFIGURAR FLATPAK
+# SETUP FLATPAK
 # ============================================================================
-echo "📦 Configurando Flatpak..."
-
-# Adicionar Flathub
-chroot "$CHROOT_DIR" flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-
-# Configurar permissões padrão do Flatpak
-mkdir -p "$CHROOT_DIR/etc/flatpak"
-cat > "$CHROOT_DIR/etc/flatpak/remotes.d/flathub.flatpakrepo" <<EOF
+setup_flatpak() {
+    log_info "Configurando Flatpak..."
+    
+    chroot "$CHROOT_DIR" flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+    
+    mkdir -p "$CHROOT_DIR/etc/flatpak"
+    cat > "$CHROOT_DIR/etc/flatpak/remotes.d/flathub.flatpakrepo" <<EOF
 [Flatpak Repo]
 Title=Flathub
 URL=https://flathub.org/repo/
 GPGKey=mQINBFlD2sABEADsiUZUOYBg1UdDaZ2OCgNRcvrXmjrXlhkGDT3Oq2Dz/qAPvbRUEfqWpnK
 eD7D6Y1R/8L8e5in2j0H1e++7Ygp0R6+W3Zb1J6eRvy0vd8EfN7J0G2hHK7tZO1nP54zASO
 EOF
+    
+    log_ok "Flatpak configurado"
+}
 
 # ============================================================================
-# 7. CONFIGURAR FIREFOX
+# SETUP FIREFOX
 # ============================================================================
-echo "🦊 Configurando Firefox..."
-
-# Garantir que o Firefox não seja instalado como snap (já feito acima)
-# Criar política para desabilitar atualizações automáticas (gerenciadas pelo apt)
-mkdir -p "$CHROOT_DIR/etc/firefox/policies"
-cat > "$CHROOT_DIR/etc/firefox/policies/policies.json" <<'EOF'
+setup_firefox() {
+    log_info "Configurando Firefox..."
+    
+    mkdir -p "$CHROOT_DIR/etc/firefox/policies"
+    cat > "$CHROOT_DIR/etc/firefox/policies/policies.json" <<'EOF'
 {
   "policies": {
     "DisableAppUpdate": true,
@@ -248,52 +273,119 @@ cat > "$CHROOT_DIR/etc/firefox/policies/policies.json" <<'EOF'
   }
 }
 EOF
+    
+    log_ok "Firefox configurado"
+}
 
 # ============================================================================
-# 8. CONFIGURAR SISTEMA
+# SETUP SISTEMA
 # ============================================================================
-echo "⚙️ Configurando sistema..."
-
-# Hostname
-chroot "$CHROOT_DIR" bash -c 'echo "caramelo-os" > /etc/hostname'
-
-# Hosts
-cat > "$CHROOT_DIR/etc/hosts" <<EOF
+setup_system() {
+    log_info "Configurando sistema..."
+    
+    # Hostname
+    chroot "$CHROOT_DIR" bash -c 'echo "caramelo-os" > /etc/hostname'
+    
+    cat > "$CHROOT_DIR/etc/hosts" <<EOF
 127.0.0.1   localhost
 127.0.1.1   caramelo-os
 EOF
-
-# Locale
-chroot "$CHROOT_DIR" apt-get install -y locales
-cat > "$CHROOT_DIR/etc/default/locale" <<EOF
+    
+    # Locale
+    chroot "$CHROOT_DIR" apt-get install -y locales
+    cat > "$CHROOT_DIR/etc/default/locale" <<EOF
 LANG=pt_BR.UTF-8
 LC_ALL=pt_BR.UTF-8
 EOF
-chroot "$CHROOT_DIR" locale-gen pt_BR.UTF-8
-
-# Timezone
-chroot "$CHROOT_DIR" ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
-chroot "$CHROOT_DIR" apt-get install -y tzdata
-
-# Usuário padrão
-chroot "$CHROOT_DIR" useradd -m -s /bin/bash -G sudo,audio,video,netdev caramelo
-chroot "$CHROOT_DIR" bash -c 'echo "caramelo:caramelo" | chpasswd'
-
-# Sudo sem senha para o grupo sudo
-cat > "$CHROOT_DIR/etc/sudoers.d/caramelo" <<EOF
+    chroot "$CHROOT_DIR" locale-gen pt_BR.UTF-8
+    
+    # Timezone
+    chroot "$CHROOT_DIR" ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
+    chroot "$CHROOT_DIR" apt-get install -y tzdata
+    
+    # Usuário live (sem senha, para auto-login)
+    chroot "$CHROOT_DIR" useradd -m -s /bin/bash -G sudo,audio,video,netdev caramelo
+    # Sem senha para auto-login no live
+    chroot "$CHROOT_DIR" bash -c 'echo "caramelo::" | chpasswd'
+    
+    # Sudo sem senha
+    cat > "$CHROOT_DIR/etc/sudoers.d/caramelo" <<EOF
 %sudo   ALL=(ALL:ALL) NOPASSWD: ALL
 EOF
-chmod 440 "$CHROOT_DIR/etc/sudoers.d/caramelo"
+    chmod 440 "$CHROOT_DIR/etc/sudoers.d/caramelo"
+    
+    log_ok "Sistema configurado"
+}
 
 # ============================================================================
-# 9. CONFIGURAR FIRST BOOT
+# SETUP LIVE BOOT
 # ============================================================================
-echo "🚀 Configurando first-boot..."
+setup_live() {
+    log_info "Configurando sistema live..."
+    
+    # Auto-login para GDM (GNOME)
+    if [[ "$DESKTOP" == "gnome" ]]; then
+        mkdir -p "$CHROOT_DIR/etc/gdm3"
+        cat > "$CHROOT_DIR/etc/gdm3/custom.conf" <<EOF
+[daemon]
+AutomaticLoginEnable=true
+AutomaticLogin=caramelo
+EOF
+    fi
+    
+    # Auto-login para SDDM (KDE)
+    if [[ "$DESKTOP" == "kde" ]]; then
+        mkdir -p "$CHROOT_DIR/etc/sddm.conf.d"
+        cat > "$CHROOT_DIR/etc/sddm.conf.d/autologin.conf" <<EOF
+[Autologin]
+User=caramelo
+Session=plasma.desktop
+EOF
+    fi
+    
+    log_ok "Live boot configurado"
+}
 
-cat > "$CHROOT_DIR/usr/local/bin/caramelo-first-boot" <<'EOF'
+# ============================================================================
+# SETUP BRANDING
+# ============================================================================
+setup_branding() {
+    log_info "Aplicando branding..."
+    
+    cat > "$CHROOT_DIR/etc/os-release" <<EOF
+PRETTY_NAME="Caramelo OS $CARAMELO_VERSION ($DESKTOP)"
+NAME="Caramelo OS"
+VERSION_ID="$CARAMELO_VERSION"
+VERSION="$CARAMELO_VERSION"
+VERSION_CODENAME="caramelo"
+ID=caramelo
+ID_LIKE=ubuntu debian
+HOME_URL="https://caramelo-os.github.io"
+SUPPORT_URL="https://github.com/caramelo-os/caramelo-os/issues"
+BUG_REPORT_URL="https://github.com/caramelo-os/caramelo-os/issues"
+PRIVACY_POLICY_URL="https://caramelo-os.github.io/privacy"
+UBUNTU_CODENAME="$UBUNTU_VERSION"
+EOF
+    
+    mkdir -p "$CHROOT_DIR/etc/lsb-release"
+    cat > "$CHROOT_DIR/etc/lsb-release" <<EOF
+DISTRIB_ID=CarameloOS
+DISTRIB_RELEASE=$CARAMELO_VERSION
+DISTRIB_CODENAME=caramelo
+DISTRIB_DESCRIPTION="Caramelo OS $CARAMELO_VERSION"
+EOF
+    
+    log_ok "Branding aplicado"
+}
+
+# ============================================================================
+# SETUP FIRST BOOT
+# ============================================================================
+setup_firstboot() {
+    log_info "Configurando first-boot..."
+    
+    cat > "$CHROOT_DIR/usr/local/bin/caramelo-first-boot" <<'EOF'
 #!/bin/bash
-# Caramelo OS First Boot Script
-
 LOG_FILE="/var/log/caramelo-first-boot.log"
 exec 1> >(tee -a "$LOG_FILE")
 exec 2>&1
@@ -301,22 +393,17 @@ exec 2>&1
 echo "=== Caramelo OS First Boot ==="
 echo "Data: $(date)"
 
-# Atualizar pacotes
 apt-get update
 apt-get upgrade -y
 
-# Configurar Flatpak
 flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-
-# Criar atalhos padrão do Flatpak
 flatpak install -y flathub com.spotify.Client com.discordapp.Discord org.telegram.desktop 2>/dev/null || true
 
 echo "First boot concluído!"
 EOF
-chmod +x "$CHROOT_DIR/usr/local/bin/caramelo-first-boot"
-
-# Systemd service para first boot
-cat > "$CHROOT_DIR/etc/systemd/system/caramelo-first-boot.service" <<EOF
+    chmod +x "$CHROOT_DIR/usr/local/bin/caramelo-first-boot"
+    
+    cat > "$CHROOT_DIR/etc/systemd/system/caramelo-first-boot.service" <<EOF
 [Unit]
 Description=Caramelo OS First Boot Setup
 After=network-online.target
@@ -334,75 +421,101 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 EOF
-
-chroot "$CHROOT_DIR" systemctl enable caramelo-first-boot.service
-
-# ============================================================================
-# 10. BRANDING
-# ============================================================================
-echo "🎨 Aplicando branding..."
-
-# OS Release
-cat > "$CHROOT_DIR/etc/os-release" <<EOF
-PRETTY_NAME="Caramelo OS $CARAMELO_VERSION ($DESKTOP)"
-NAME="Caramelo OS"
-VERSION_ID="$CARAMELO_VERSION"
-VERSION="$CARAMELO_VERSION"
-VERSION_CODENAME="caramelo"
-ID=caramelo
-ID_LIKE=ubuntu debian
-HOME_URL="https://caramelo-os.github.io"
-SUPPORT_URL="https://github.com/caramelo-os/caramelo-os/issues"
-BUG_REPORT_URL="https://github.com/caramelo-os/caramelo-os/issues"
-PRIVACY_POLICY_URL="https://caramelo-os.github.io/privacy"
-UBUNTU_CODENAME="$UBUNTU_VERSION"
-EOF
-
-# LSB Release
-mkdir -p "$CHROOT_DIR/etc/lsb-release"
-cat > "$CHROOT_DIR/etc/lsb-release" <<EOF
-DISTRIB_ID=CarameloOS
-DISTRIB_RELEASE=$CARAMELO_VERSION
-DISTRIB_CODENAME=caramelo
-DISTRIB_DESCRIPTION="Caramelo OS $CARAMELO_VERSION"
-EOF
+    
+    chroot "$CHROOT_DIR" systemctl enable caramelo-first-boot.service
+    
+    log_ok "First-boot configurado"
+}
 
 # ============================================================================
-# 11. LIMPEZA
+# LIMPEZA
 # ============================================================================
-echo "🧹 Limpando..."
-
-chroot "$CHROOT_DIR" apt-get autoremove -y
-chroot "$CHROOT_DIR" apt-get clean
-chroot "$CHROOT_DIR" apt-get autoclean
-
-rm -rf "$CHROOT_DIR/var/cache/apt/archives/*"
-rm -rf "$CHROOT_DIR/var/lib/apt/lists/*"
-rm -rf "$CHROOT_DIR/tmp/*"
-rm -rf "$CHROOT_DIR/var/tmp/*"
-
-# ============================================================================
-# 12. DESMONTAR
-# ============================================================================
-echo "🔌 Desmontando sistemas de arquivos..."
-umount "$CHROOT_DIR/dev" 2>/dev/null || true
-umount "$CHROOT_DIR/proc" 2>/dev/null || true
-umount "$CHROOT_DIR/sys" 2>/dev/null || true
-umount "$CHROOT_DIR/run" 2>/dev/null || true
+setup_cleanup() {
+    log_info "Limpando..."
+    
+    chroot "$CHROOT_DIR" apt-get autoremove -y
+    chroot "$CHROOT_DIR" apt-get clean
+    chroot "$CHROOT_DIR" apt-get autoclean
+    
+    rm -rf "$CHROOT_DIR/var/cache/apt/archives/*"
+    rm -rf "$CHROOT_DIR/var/lib/apt/lists/*"
+    rm -rf "$CHROOT_DIR/tmp/*"
+    rm -rf "$CHROOT_DIR/var/tmp/*"
+    
+    log_ok "Limpeza concluída"
+}
 
 # ============================================================================
-# 13. GERAR ISO (placeholder - expandir depois)
+# MAIN
 # ============================================================================
-echo "💿 Gerando ISO..."
-echo "   (Placeholder - necessita implementação completa de boot)"
+main() {
+    echo "🍮 Caramelo OS Build"
+    echo "   Desktop: $DESKTOP"
+    echo "   Arch: $ARCH"
+    echo "   Ubuntu Base: $UBUNTU_VERSION"
+    echo "   Output: $OUTPUT_DIR"
+    echo ""
+    
+    # Parse args
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --desktop=*)
+                DESKTOP="${1#*=}"
+                shift
+                ;;
+            --output=*)
+                OUTPUT_DIR="${1#*=}"
+                shift
+                ;;
+            --arch=*)
+                ARCH="${1#*=}"
+                shift
+                ;;
+            *)
+                echo "Uso: $0 --desktop=[gnome|kde] --output=/path"
+                exit 1
+                ;;
+        esac
+    done
+    
+    # Validar desktop
+    if [[ "$DESKTOP" != "gnome" && "$DESKTOP" != "kde" ]]; then
+        log_err "Desktop inválido. Use: gnome ou kde"
+        exit 1
+    fi
+    
+    # Setup diretórios
+    WORK_DIR="$OUTPUT_DIR/work"
+    CHROOT_DIR="$WORK_DIR/chroot"
+    ISO_DIR="$WORK_DIR/iso"
+    mkdir -p "$OUTPUT_DIR" "$WORK_DIR" "$CHROOT_DIR" "$ISO_DIR"
+    
+    # Verificações
+    check_disk_space
+    check_dependencies
+    
+    # Trap para cleanup seguro
+    trap cleanup EXIT INT TERM
+    
+    # Executar setup em sequência
+    setup_base
+    setup_desktop
+    setup_snap_remove
+    setup_flatpak
+    setup_firefox
+    setup_system
+    setup_live
+    setup_branding
+    setup_firstboot
+    setup_cleanup
+    
+    # Desmontar antes de gerar ISO
+    cleanup
+    trap - EXIT INT TERM
+    
+    log_ok "Build do sistema concluído!"
+    log_info "Chroot disponível em: $CHROOT_DIR"
+    log_info "Próximo passo: sudo ./build/iso.sh --desktop=$DESKTOP --output=$OUTPUT_DIR"
+}
 
-# Criar tarball do sistema para testes
-ISO_NAME="caramelo-os-${CARAMELO_VERSION}-${DESKTOP}-${ARCH}.tar.gz"
-tar czf "$OUTPUT_DIR/$ISO_NAME" -C "$CHROOT_DIR" .
-
-echo ""
-echo "✅ Build concluído!"
-echo "   Output: $OUTPUT_DIR/$ISO_NAME"
-echo ""
-echo "⚠️  Nota: A geração de ISO bootável completa requer configuração adicional"
-echo "   de kernel, initrd, bootloader (GRUB/Syslinux) e estrutura de diretórios ISO."
+main "$@"
