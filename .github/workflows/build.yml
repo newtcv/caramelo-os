@@ -26,6 +26,7 @@ jobs:
       matrix:
         desktop: [gnome, kde]
       fail-fast: false
+      max-parallel: 1
     
     steps:
       - name: Checkout
