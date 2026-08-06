@@ -9,7 +9,9 @@ Caramelo OS é uma distro derivada do Ubuntu que oferece uma experiência limpa 
 - **Sem snap**: Removido por completo, com bloqueio de reinstalação
 - **Flatpak**: Pré-instalado e pré-configurado com Flathub
 - **Firefox**: Instalado diretamente dos repositórios APT (não snap)
-- **ISO Bootável**: Live CD/USB pronto para usar
+- **Branding Visual**: Logo, wallpaper e tema personalizado
+- **Instalador**: CLI completo com detecção automática BIOS/UEFI
+- **ISO Bootável**: Live CD/USB pronto para usar e instalar
 
 ## 🚀 Como Buildar
 
@@ -57,10 +59,12 @@ sudo ./build/build.sh --desktop=kde --output=./out
 
 Este passo:
 - Cria a base do sistema com `debootstrap`
-- Instala o ambiente desktop escolhido
-- Remove completamente o snap
+- Instala o ambiente desktop escolhido (GNOME/KDE Vanilla)
+- Remove completamente o snap e bloqueia reinstalação
 - Configura o Flatpak com Flathub
 - Instala o Firefox via APT
+- Aplica branding visual (logo, wallpaper, tema)
+- Instala o instalador CLI no sistema live
 - Configura usuário live (`caramelo` com auto-login)
 
 **Tempo estimado**: 30-60 minutos (depende da conexão)
@@ -94,6 +98,22 @@ out/
     └── iso-work/        # Arquivos temporários da ISO
 ```
 
+### 🍮 Instalar no Disco
+
+Ao iniciar o Live CD/USB, você verá um atalho **"🍮 Instalar Caramelo OS"** na área de trabalho. Clique nele para iniciar o instalador CLI.
+
+O instalador:
+- Detecta automaticamente se o sistema está em modo BIOS ou UEFI
+- Oferece particionamento automático (recomendado) ou manual
+- Copia o sistema completo para o disco
+- Configura usuário, hostname, timezone e locale
+- Instala o bootloader GRUB2
+
+```bash
+# Ou execute diretamente no terminal:
+sudo /usr/local/bin/caramelo-install
+```
+
 ### Testar a ISO
 
 ```bash
@@ -115,17 +135,26 @@ sudo dd if=out/caramelo-os-0.1.0-gnome-amd64.iso of=/dev/sdX bs=4M status=progre
 
 ```
 caramelo-os/
+├── assets/             # Assets visuais
+│   ├── logo/           # Logo do Caramelo OS
+│   ├── wallpaper/      # Wallpapers
+│   └── themes/         # Temas customizados
 ├── build/              # Scripts de build
 │   ├── build.sh        # Build do sistema (chroot)
-│   └── iso.sh          # Geração da ISO bootável
+│   ├── iso.sh          # Geração da ISO bootável
+│   └── branding.sh     # Aplica branding visual
 ├── config/             # Configurações da distro
 │   ├── packages/       # Listas de pacotes
 │   ├── flatpak/        # Configuração do Flatpak
 │   └── skel/           # Arquivos padrão do usuário
+├── installer/          # Instalador
+│   └── install.sh      # Instalador CLI completo
 ├── scripts/            # Scripts de pós-instalação
 │   ├── remove-snap.sh
 │   ├── setup-flatpak.sh
 │   └── first-boot.sh
+├── .github/workflows/  # CI/CD GitHub Actions
+├── .gitea/workflows/   # CI/CD Gitea Actions
 ├── README.md
 ├── PLAN.md             # Plano de desenvolvimento detalhado
 └── LICENSE
@@ -140,10 +169,13 @@ caramelo-os/
 - [x] Firefox via repositório
 - [x] ISO bootável (BIOS + UEFI)
 - [x] Sistema live com auto-login
+- [x] Branding visual (logo, wallpaper, tema)
+- [x] Instalador CLI
+- [x] CI/CD automatizado (GitHub/Gitea Actions)
 - [ ] Instalador gráfico (Calamares)
-- [ ] Branding visual customizado
-- [ ] CI/CD automatizado
-- [ ] Testes em VM
+- [ ] Testes em VM automatizados
+- [ ] Repositório de pacotes próprio
+- [ ] Documentação completa em pt-BR
 
 ## 🛠️ Stack Técnica
 
