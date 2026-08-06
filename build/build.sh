@@ -246,7 +246,7 @@ setup_flatpak() {
     
     chroot "$CHROOT_DIR" flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
     
-    mkdir -p "$CHROOT_DIR/etc/flatpak"
+    mkdir -p "$CHROOT_DIR/etc/flatpak/remotes.d"
     cat > "$CHROOT_DIR/etc/flatpak/remotes.d/flathub.flatpakrepo" <<EOF
 [Flatpak Repo]
 Title=Flathub
