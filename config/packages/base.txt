@@ -1,0 +1,48 @@
+# Caramelo OS - Lista de pacotes comuns
+# Instalados em todas as variantes
+
+## Sistema Base
+systemd
+systemd-sysv
+sudo
+nano
+vim
+wget
+curl
+htop
+neofetch
+software-properties-common
+apt-transport-https
+ca-certificates
+
+## Flatpak
+flatpak
+gnome-software-plugin-flatpak
+
+## Firefox (via repo, não snap)
+firefox
+firefox-locale-pt
+
+## Multimídia
+vlc
+celluloid
+pipewire
+pipewire-pulse
+wireplumber
+
+## Ferramentas Úteis
+git
+build-essential
+zip
+unzip
+tar
+gzip
+net-tools
+network-manager
+openssh-client
+
+## Fonts
+fonts-liberation
+fonts-dejavu-core
+fonts-noto-core
+fonts-ubuntu

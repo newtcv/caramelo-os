@@ -1,0 +1,30 @@
+# Pacotes GNOME Vanilla
+# Sem extensões Ubuntu, sem Yaru theme
+
+gnome-session
+gnome-shell
+gnome-terminal
+nautilus
+gnome-control-center
+gnome-settings-daemon
+gnome-calculator
+gnome-characters
+gnome-disk-utility
+gnome-system-monitor
+gnome-text-editor
+gnome-clocks
+gnome-weather
+gnome-screenshot
+eog
+evince
+file-roller
+gedit
+adwaita-icon-theme
+gnome-themes-extra
+mutter
+gdm3
+
+# Excluir (serão removidos):
+# - gnome-shell-extension-ubuntu-dock
+# - gnome-shell-extension-ubuntu-appindicators  
+# - yaru-theme-gnome-shell

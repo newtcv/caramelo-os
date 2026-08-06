@@ -1,0 +1,28 @@
+# Pacotes KDE Plasma Vanilla
+
+kde-plasma-desktop
+plasma-workspace
+plasma-desktop
+plasma-nm
+plasma-pa
+konsole
+dolphin
+kate
+gwenview
+okular
+ark
+kcalc
+kcharselect
+spectacle
+kinfocenter
+systemsettings5
+plasma-discover
+plasma-discover-backend-flatpak
+sddm
+breeze-theme
+oxygen-cursor-theme
+oxygen-icon-theme
+kde-config-gtk-style
+
+# Excluir (serão removidos):
+# - plasma-discover-backend-snap
