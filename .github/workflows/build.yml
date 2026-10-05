@@ -19,17 +19,24 @@ on:
 
 jobs:
   build:
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       matrix:
         desktop: [gnome, kde]
       fail-fast: false
-      max-parallel: 1
     
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af || true
+          sudo rm -rf "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
+          df -h /
       
       - name: Install dependencies
         run: |
@@ -46,16 +53,32 @@ jobs:
             dosfstools \
             qemu-utils
       
-      - name: Prepare APT cache
-        run: sudo mkdir -p /opt/caramelo-os/apt-cache
-
+      - name: Restore APT cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/caramelo-apt-cache
+          key: caramelo-apt-${{ matrix.desktop }}-${{ github.sha }}
+          restore-keys: |
+            caramelo-apt-${{ matrix.desktop }}-
+            caramelo-apt-
+      
       - name: Build system
         run: |
+          mkdir -p ~/.cache/caramelo-apt-cache
           sudo ./build/build.sh \
             --desktop=${{ matrix.desktop }} \
             --output=./out \
-            --apt-cache=/opt/caramelo-os/apt-cache
+            --apt-cache="$HOME/.cache/caramelo-apt-cache"
         timeout-minutes: 90
+      
+      - name: Save APT cache
+        run: sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/caramelo-apt-cache"
+
+      - name: Save APT cache
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/caramelo-apt-cache
+          key: caramelo-apt-${{ matrix.desktop }}-${{ github.sha }}
       
       - name: Generate ISO
         run: |
