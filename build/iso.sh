@@ -86,6 +86,14 @@ prepare_chroot() {
         log_warn "Nenhum kernel encontrado no chroot; pulando initramfs"
     fi
     
+    # Desmontar filesystems virtuais antes do squashfs:
+    # mksquashfs não deve ler /proc, /sys, /dev montados (warnings, I/O errors)
+    log_info "Desmontando filesystems virtuais do chroot..."
+    umount -lf "$CHROOT_DIR/dev" 2>/dev/null || true
+    umount -lf "$CHROOT_DIR/proc" 2>/dev/null || true
+    umount -lf "$CHROOT_DIR/sys" 2>/dev/null || true
+    umount -lf "$CHROOT_DIR/run" 2>/dev/null || true
+    
     # Garantir que o kernel está instalado
     if [[ ! -f "$CHROOT_DIR/vmlinuz" ]]; then
         local kernel_version
@@ -127,11 +135,13 @@ setup_iso_structure() {
 create_squashfs() {
     log_info "Criando filesystem.squashfs (isso pode demorar)..."
     
-    # zstd: compressão rápida em múltiplos núcleos (~10-30x mais rápida que xz no build,
-    # e descompressão muito mais rápida no boot live)
+    # zstd: compressão muito mais rápida que xz tanto no build quanto no boot live.
+    # Nível ajustável via SQUASHFS_COMP_LEVEL (default 3: rápido mesmo em runners
+    # de 2 vCPU; níveis altos como 15/19 podem custar 10x mais tempo CPU)
+    local comp_level="${SQUASHFS_COMP_LEVEL:-3}"
     mksquashfs "$CHROOT_DIR" "$ISO_DIR/casper/filesystem.squashfs" \
         -comp zstd \
-        -Xcompression-level 19 \
+        -Xcompression-level "$comp_level" \
         -b 1M \
         -processors "$(nproc)" \
         -e boot \
