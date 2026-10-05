@@ -39,7 +39,8 @@ jobs:
         run: |
           sudo ./build/build.sh \
             --desktop=${{ matrix.desktop }} \
-            --output=./out
+            --output=./out \
+            --apt-cache=${HOME}/.cache/caramelo-apt-cache
         timeout-minutes: 90
       
       - name: Generate ISO

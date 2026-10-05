@@ -76,9 +76,15 @@ prepare_chroot() {
     mount --bind /sys "$CHROOT_DIR/sys"
     mount --bind /run "$CHROOT_DIR/run"
     
-    # Re-gerar initramfs
-    log_info "Gerando initramfs..."
-    chroot "$CHROOT_DIR" update-initramfs -c -k all || true
+    # Re-gerar initramfs (apenas do kernel em uso)
+    local kernel_version
+    kernel_version=$(ls "$CHROOT_DIR/boot/vmlinuz-"* 2>/dev/null | head -1 | sed 's/.*vmlinuz-//')
+    if [[ -n "$kernel_version" ]]; then
+        log_info "Gerando initramfs para kernel $kernel_version..."
+        chroot "$CHROOT_DIR" update-initramfs -c -k "$kernel_version" || true
+    else
+        log_warn "Nenhum kernel encontrado no chroot; pulando initramfs"
+    fi
     
     # Garantir que o kernel está instalado
     if [[ ! -f "$CHROOT_DIR/vmlinuz" ]]; then
@@ -121,8 +127,13 @@ setup_iso_structure() {
 create_squashfs() {
     log_info "Criando filesystem.squashfs (isso pode demorar)..."
     
+    # zstd: compressão rápida em múltiplos núcleos (~10-30x mais rápida que xz no build,
+    # e descompressão muito mais rápida no boot live)
     mksquashfs "$CHROOT_DIR" "$ISO_DIR/casper/filesystem.squashfs" \
-        -comp xz \
+        -comp zstd \
+        -Xcompression-level 19 \
+        -b 1M \
+        -processors "$(nproc)" \
         -e boot \
         -e var/cache/apt/archives \
         -e var/lib/apt/lists \

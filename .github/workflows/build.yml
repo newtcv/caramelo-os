@@ -46,11 +46,15 @@ jobs:
             dosfstools \
             qemu-utils
       
+      - name: Prepare APT cache
+        run: sudo mkdir -p /opt/caramelo-os/apt-cache
+
       - name: Build system
         run: |
           sudo ./build/build.sh \
             --desktop=${{ matrix.desktop }} \
-            --output=./out
+            --output=./out \
+            --apt-cache=/opt/caramelo-os/apt-cache
         timeout-minutes: 90
       
       - name: Generate ISO

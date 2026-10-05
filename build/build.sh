@@ -3,6 +3,8 @@ set -euo pipefail
 
 # Caramelo OS Build Script
 # Uso: sudo ./build.sh --desktop=[gnome|kde] --output=/path/to/iso
+# Opcional: --apt-cache=/path (cache de pacotes persistente)
+#           --from=<fase> (reexecuta a partir da fase dada; fases anteriores são puladas)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -13,6 +15,8 @@ OUTPUT_DIR="$PROJECT_ROOT/out"
 ARCH="amd64"
 UBUNTU_VERSION="noble"  # 24.04
 CARAMELO_VERSION="0.1.0"
+APT_CACHE_DIR=""
+FROM_PHASE=""
 
 # Cores
 RED='\033[0;31m'
@@ -28,6 +32,13 @@ log_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 log_ok()   { echo -e "${GREEN}[OK]${NC}   $*"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_err()  { echo -e "${RED}[ERR]${NC}  $*" >&2; }
+
+# Extrai nomes de pacotes de um arquivo de lista (ignora comentários e vazias)
+package_list() {
+    local file="$1"
+    [[ -f "$file" ]] || { log_err "Lista de pacotes não encontrada: $file"; exit 1; }
+    grep -vE '^\s*(#|$)' "$file" | tr '\n' ' '
+}
 
 # Verificar espaço em disco
 check_disk_space() {
@@ -76,6 +87,37 @@ cleanup() {
     fi
 }
 
+# Garante que os filesystems do chroot estão montados
+ensure_mounts() {
+    mountpoint -q "$CHROOT_DIR/dev"  || mount --bind /dev "$CHROOT_DIR/dev"
+    mountpoint -q "$CHROOT_DIR/proc" || mount --bind /proc "$CHROOT_DIR/proc"
+    mountpoint -q "$CHROOT_DIR/sys"  || mount --bind /sys "$CHROOT_DIR/sys"
+    mountpoint -q "$CHROOT_DIR/run"  || mount --bind /run "$CHROOT_DIR/run"
+}
+
+# Executa uma fase com marker de progresso.
+# Fases já concluídas (marker presente) são puladas, exceto se
+# --from=<fase> pedir reexecução a partir dali.
+run_phase() {
+    local phase="$1"
+    local func="$2"
+    local markers_dir="$WORK_DIR/.markers"
+    local marker="$markers_dir/$phase"
+
+    if [[ -f "$marker" && "$FROM_PHASE" == "" ]]; then
+        log_info "Fase '$phase' já concluída; pulando (use --from=$phase para reexecutar)"
+        return 0
+    fi
+
+    if [[ -d "$CHROOT_DIR/bin" && "$phase" != "base" ]]; then
+        ensure_mounts
+    fi
+    log_info "==> Fase: $phase"
+    "$func"
+    mkdir -p "$markers_dir"
+    touch "$marker"
+}
+
 # ============================================================================
 # SETUP BASE
 # ============================================================================
@@ -87,10 +129,7 @@ setup_base() {
     fi
     
     # Montar sistemas de arquivos
-    mount --bind /dev "$CHROOT_DIR/dev"
-    mount --bind /proc "$CHROOT_DIR/proc"
-    mount --bind /sys "$CHROOT_DIR/sys"
-    mount --bind /run "$CHROOT_DIR/run"
+    ensure_mounts
     
     # Network
     if [[ /etc/resolv.conf -ef "$CHROOT_DIR/etc/resolv.conf" ]]; then
@@ -106,36 +145,32 @@ deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION-updates main restricted un
 deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION-backports main restricted universe multiverse
 deb http://security.ubuntu.com/ubuntu/ $UBUNTU_VERSION-security main restricted universe multiverse
 EOF
+
+    # Cache APT persistente (opcional)
+    setup_apt_cache
     
-    # Pacotes base
+    # Pacotes base (fonte de verdade: config/packages/base.txt)
+    local base_pkgs
+    base_pkgs="$(package_list "$PROJECT_ROOT/config/packages/base.txt") linux-generic casper laptop-detect os-prober discover"
+    
     chroot "$CHROOT_DIR" apt-get update
-    chroot "$CHROOT_DIR" apt-get install -y \
-        linux-generic \
-        systemd \
-        systemd-sysv \
-        sudo \
-        nano \
-        vim \
-        wget \
-        curl \
-        git \
-        htop \
-        neofetch \
-        flatpak \
-        gnome-software-plugin-flatpak \
-        firefox \
-        libreoffice \
-        thunderbird \
-        gimp \
-        vlc \
-        celluloid \
-        build-essential \
-        casper \
-        discover \
-        laptop-detect \
-        os-prober
+    chroot "$CHROOT_DIR" apt-get install -y $base_pkgs
     
     log_ok "Base do sistema criada"
+}
+
+# Configura cache APT persistente via --apt-cache=<dir>
+setup_apt_cache() {
+    if [[ -z "$APT_CACHE_DIR" ]]; then
+        return 0
+    fi
+    log_info "Usando cache APT persistente: $APT_CACHE_DIR"
+    mkdir -p "$APT_CACHE_DIR/partial" "$CHROOT_DIR/var/cache/apt/archives"
+    mount --rbind "$APT_CACHE_DIR" "$CHROOT_DIR/var/cache/apt/archives"
+    mkdir -p "$CHROOT_DIR/etc/apt/apt.conf.d"
+    cat > "$CHROOT_DIR/etc/apt/apt.conf.d/99caramelo-cache" <<'EOF'
+APT::Keep-Downloaded-Packages "true";
+EOF
 }
 
 # ============================================================================
@@ -144,67 +179,22 @@ EOF
 setup_desktop() {
     log_info "Instalando ambiente desktop: $DESKTOP..."
     
+    local desktop_pkgs
+    desktop_pkgs="$(package_list "$PROJECT_ROOT/config/packages/$DESKTOP.txt")"
+    chroot "$CHROOT_DIR" apt-get install -y $desktop_pkgs
+    
     if [[ "$DESKTOP" == "gnome" ]]; then
-        chroot "$CHROOT_DIR" apt-get install -y \
-            gnome-session \
-            gnome-shell \
-            gnome-terminal \
-            nautilus \
-            gnome-control-center \
-            gnome-settings-daemon \
-            gnome-calculator \
-            gnome-characters \
-            gnome-disk-utility \
-            gnome-system-monitor \
-            gnome-text-editor \
-            gnome-clocks \
-            gnome-weather \
-            gnome-screenshot \
-            eog \
-            evince \
-            file-roller \
-            gedit \
-            adwaita-icon-theme \
-            gnome-themes-extra \
-            mutter \
-            gdm3
-            
-        chroot "$CHROOT_DIR" apt-get autoremove -y \
+        chroot "$CHROOT_DIR" apt-get autoremove -y 2>/dev/null \
             gnome-shell-extension-ubuntu-dock \
             gnome-shell-extension-ubuntu-appindicators \
-            yaru-theme-gnome-shell 2>/dev/null || true
-            
+            yaru-theme-gnome-shell || true
+        
         chroot "$CHROOT_DIR" systemctl enable gdm3
         
     elif [[ "$DESKTOP" == "kde" ]]; then
-        chroot "$CHROOT_DIR" apt-get install -y \
-            kde-plasma-desktop \
-            plasma-workspace \
-            plasma-desktop \
-            plasma-nm \
-            plasma-pa \
-            konsole \
-            dolphin \
-            kate \
-            gwenview \
-            okular \
-            ark \
-            kcalc \
-            kcharselect \
-            kde-spectacle \
-            kinfocenter \
-            systemsettings \
-            plasma-discover \
-            plasma-discover-backend-flatpak \
-            sddm \
-            breeze \
-            oxygen-cursor-theme \
-            oxygen-icon-theme \
-            kde-config-gtk-style
-            
-        chroot "$CHROOT_DIR" apt-get autoremove -y \
-            plasma-discover-backend-snap 2>/dev/null || true
-            
+        chroot "$CHROOT_DIR" apt-get autoremove -y 2>/dev/null \
+            plasma-discover-backend-snap || true
+        
         chroot "$CHROOT_DIR" systemctl enable sddm
     fi
     
@@ -310,7 +300,9 @@ EOF
     chroot "$CHROOT_DIR" apt-get install -y tzdata
     
     # Usuário live (sem senha, para auto-login)
-    chroot "$CHROOT_DIR" useradd -m -s /bin/bash -G sudo,audio,video,netdev caramelo
+    if ! chroot "$CHROOT_DIR" id caramelo &>/dev/null; then
+        chroot "$CHROOT_DIR" useradd -m -s /bin/bash -G sudo,audio,video,netdev caramelo
+    fi
     # Sem senha para auto-login no live
     chroot "$CHROOT_DIR" bash -c 'echo "caramelo::" | chpasswd'
     
@@ -385,7 +377,13 @@ apt-get update
 apt-get upgrade -y
 
 flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub com.spotify.Client com.discordapp.Discord org.telegram.desktop 2>/dev/null || true
+flatpak install -y flathub \
+    com.spotify.Client \
+    com.discordapp.Discord \
+    org.telegram.desktop \
+    org.libreoffice.LibreOffice \
+    org.mozilla.Thunderbird \
+    org.gimp.GIMP 2>/dev/null || true
 
 echo "First boot concluído!"
 EOF
@@ -422,10 +420,13 @@ setup_cleanup() {
     log_info "Limpando..."
     
     chroot "$CHROOT_DIR" apt-get autoremove -y
-    chroot "$CHROOT_DIR" apt-get clean
-    chroot "$CHROOT_DIR" apt-get autoclean
     
-    rm -rf "$CHROOT_DIR/var/cache/apt/archives/*"
+    if [[ -n "$APT_CACHE_DIR" ]]; then
+        log_info "Cache APT ativo; mantendo pacotes baixados"
+    else
+        chroot "$CHROOT_DIR" apt-get clean
+        rm -rf "$CHROOT_DIR/var/cache/apt/archives/*"
+    fi
     rm -rf "$CHROOT_DIR/var/lib/apt/lists/*"
     rm -rf "$CHROOT_DIR/tmp/*"
     rm -rf "$CHROOT_DIR/var/tmp/*"
@@ -449,7 +450,7 @@ setup_installer() {
     
     cat > "$CHROOT_DIR/home/caramelo/Desktop/install-caramelo.desktop" <<EOF
 [Desktop Entry]
-Name=🍮 Instalar Caramelo OS
+Name=🍪 Instalar Caramelo OS
 Comment=Instalar Caramelo OS no disco
 Exec=pkexec /usr/local/bin/caramelo-install
 Icon=system-software-install
@@ -468,7 +469,7 @@ EOF
 }
 # ============================================================================
 main() {
-    echo "🍮 Caramelo OS Build"
+    echo "🍪 Caramelo OS Build"
     echo "   Desktop: $DESKTOP"
     echo "   Arch: $ARCH"
     echo "   Ubuntu Base: $UBUNTU_VERSION"
@@ -490,8 +491,16 @@ main() {
                 ARCH="${1#*=}"
                 shift
                 ;;
+            --apt-cache=*)
+                APT_CACHE_DIR="${1#*=}"
+                shift
+                ;;
+            --from=*)
+                FROM_PHASE="${1#*=}"
+                shift
+                ;;
             *)
-                echo "Uso: $0 --desktop=[gnome|kde] --output=/path"
+                echo "Uso: $0 --desktop=[gnome|kde] --output=/path [--apt-cache=/dir] [--from=<fase>]"
                 exit 1
                 ;;
         esac
@@ -516,21 +525,24 @@ main() {
     # Trap para cleanup seguro
     trap cleanup EXIT INT TERM
     
-    # Executar setup em sequência
-    setup_base
-    setup_desktop
-    setup_snap_remove
-    setup_flatpak
-    setup_firefox
-    setup_system
-    setup_live
-    setup_branding
-    setup_installer
-    setup_firstboot
-    setup_cleanup
+    # Executar setup em sequência (com markers de fase)
+    run_phase "base"      setup_base
+    run_phase "desktop"   setup_desktop
+    run_phase "snap"      setup_snap_remove
+    run_phase "flatpak"   setup_flatpak
+    run_phase "firefox"   setup_firefox
+    run_phase "system"    setup_system
+    run_phase "live"      setup_live
+    run_phase "branding"  setup_branding
+    run_phase "installer" setup_installer
+    run_phase "firstboot" setup_firstboot
+    run_phase "cleanup"   setup_cleanup
     
     # Desmontar antes de gerar ISO
     cleanup
+    if [[ -n "$APT_CACHE_DIR" && -d "$CHROOT_DIR/var/cache/apt/archives" ]]; then
+        umount -l "$CHROOT_DIR/var/cache/apt/archives" 2>/dev/null || true
+    fi
     trap - EXIT INT TERM
     
     log_ok "Build do sistema concluído!"

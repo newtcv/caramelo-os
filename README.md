@@ -67,7 +67,24 @@ Este passo:
 - Instala o instalador CLI no sistema live
 - Configura usuário live (`caramelo` com auto-login)
 
-**Tempo estimado**: 30-60 minutos (depende da conexão)
+**Tempo estimado**: 30-60 minutos no primeiro build; builds seguintes são muito mais rápidos (veja otimizações abaixo)
+
+#### Otimizações de velocidade
+
+O build suporta duas formas de acelerar builds repetidos:
+
+```bash
+# Cache APT persistente: pacotes baixados ficam em /opt/caramelo-os/apt-cache
+# e são reaproveitados nos builds seguintes (incluindo entre as variantes GNOME/KDE)
+sudo ./build/build.sh --desktop=kde --output=./out --apt-cache=/opt/caramelo-os/apt-cache
+
+# Retomar de uma fase específica: fases já concluídas são puladas via markers
+sudo ./build/build.sh --desktop=kde --output=./out --from=branding
+```
+
+Fases disponíveis para `--from`: `base`, `desktop`, `snap`, `flatpak`, `firefox`, `system`, `live`, `branding`, `installer`, `firstboot`, `cleanup`.
+
+O gerador de ISO usa compressão `zstd` no SquashFS, muito mais rápida que `xz` tanto no build quanto no boot live.
 
 #### 3. Gerar ISO bootável
 
