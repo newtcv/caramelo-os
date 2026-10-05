@@ -208,32 +208,25 @@ EOF
 setup_uefi() {
     log_info "Configurando UEFI..."
     
-    # Criar imagem EFI bootável
-    mkdir -p "$ISO_WORK_DIR/efi-boot"
-    dd if=/dev/zero of="$ISO_WORK_DIR/efi-boot/efiboot.img" bs=1M count=10
-    mkfs.vfat -F 32 "$ISO_WORK_DIR/efi-boot/efiboot.img" >/dev/null 2>&1 || \
-        mkfs.fat -F 32 "$ISO_WORK_DIR/efi-boot/efiboot.img" >/dev/null 2>&1
+    mkdir -p "$ISO_DIR/EFI/boot"
     
-    mkdir -p "$ISO_WORK_DIR/efi-mount"
-    mount -o loop "$ISO_WORK_DIR/efi-boot/efiboot.img" "$ISO_WORK_DIR/efi-mount"
-    
-    # Instalar GRUB EFI
-    grub-install --target=x86_64-efi \
-        --efi-directory="$ISO_WORK_DIR/efi-mount" \
-        --boot-directory="$ISO_DIR/boot" \
-        --removable \
-        --no-nvram \
-        --no-bootloader-id \
-        2>/dev/null || true
-    
-    # Copiar arquivo EFI
-    if [[ -f "$ISO_WORK_DIR/efi-mount/EFI/boot/bootx64.efi" ]]; then
-        mkdir -p "$ISO_DIR/EFI/boot"
-        cp "$ISO_WORK_DIR/efi-mount/EFI/boot/bootx64.efi" "$ISO_DIR/EFI/boot/"
+    # Gerar imagem EFI standalone com grub-mkstandalone (não depende de
+    # grub-install do host nem de NVRAM; embute o grub.cfg diretamente)
+    if grub-mkstandalone \
+        --format=x86_64-efi \
+        --output="$ISO_DIR/EFI/boot/bootx64.efi" \
+        "boot/grub/grub.cfg=$ISO_DIR/boot/grub/grub.cfg" 2>&1; then
+        log_ok "Imagem EFI gerada via grub-mkstandalone"
+    else
+        log_err "grub-mkstandalone falhou; sem bootx64.efi a ISO não será UEFI-bootável"
+        exit 1
     fi
     
-    umount "$ISO_WORK_DIR/efi-mount" 2>/dev/null || true
-    rm -rf "$ISO_WORK_DIR/efi-mount"
+    # Verificação explícita: xorriso falha com FAILURE se este arquivo faltar
+    if [[ ! -f "$ISO_DIR/EFI/boot/bootx64.efi" ]]; then
+        log_err "bootx64.efi não foi criado"
+        exit 1
+    fi
     
     log_ok "UEFI configurado"
 }
