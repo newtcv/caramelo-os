@@ -23,9 +23,9 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 - ✅ Remoção adequada do snap (serviços, pacotes, lock via apt preferences)
 - ✅ Configuração do Flatpak com Flathub
 - ✅ Firefox via repositório com políticas de configuração
-- ✅ Script de first-boot para pós-instalação
 - ✅ **ISO bootável completa** (GRUB2 BIOS+UEFI, squashfs, xorriso)
 - ✅ **Branding visual** (logo, wallpaper, Plymouth, dconf)
+- ✅ **Instalador gráfico** (Calamares, com programas adicionais opcionais)
 - ✅ **Instalador CLI** (particionamento automático/manual, BIOS/UEFI)
 - ✅ **CI/CD** (GitHub Actions + Gitea Actions)
 
@@ -50,7 +50,6 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 - ✅ Atalho "Instalar Caramelo OS" na área de trabalho
 
 ### Melhorias Futuras
-- 🟡 Instalador gráfico (Calamares) - pode ser adicionado posteriormente
 - 🟡 Cache de pacotes APT persistente entre builds
 - 🟡 Testes automatizados em VM (QEMU/KVM)
 - 🟡 Repositório de pacotes próprio
@@ -82,7 +81,7 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 
 ---
 
-### Fase 2: Instalador ✅ CONCLUÍDA (CLI) / 🔄 FUTURO (Calamares)
+### Fase 2: Instalador ✅ CONCLUÍDA
 **Objetivo:** Instalação do sistema no disco
 
 #### 2.1 Instalador CLI ✅
@@ -94,10 +93,11 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 - [x] Gerar fstab
 - [x] Configurar usuário, hostname, timezone, locale
 
-#### 2.2 Calamares (Futuro)
-- [ ] Empacotar/instalar Calamares
-- [ ] Módulos de configuração
-- [ ] Branding do Calamares
+#### 2.2 Calamares ✅
+- [x] Pacote do Ubuntu com configuração própria em `config/calamares/`
+- [x] Módulos de configuração
+- [x] Branding do Calamares
+- [x] Tela de programas adicionais (Flatpak)
 
 ---
 
@@ -169,13 +169,19 @@ caramelo-os/
 ├── config/                 # Configurações da distro
 │   ├── packages/           # Listas de pacotes (base, gnome, kde)
 │   ├── flatpak/
+│   ├── calamares/          # Instalador gráfico
 │   └── skel/               # /etc/skel
 ├── installer/              # Instalador
-│   └── install.sh          # Instalador CLI completo
+│   ├── launch.sh           # Abre o instalador gráfico
+│   ├── install.sh          # Instalador CLI completo
+│   ├── clean-target.sh
+│   ├── install-app.sh
+│   └── pending-apps.sh
 ├── scripts/                # Scripts utilitários
 │   ├── remove-snap.sh
 │   ├── setup-flatpak.sh
-│   └── first-boot.sh
+│   ├── live-boot-report.sh
+│   └── test-iso.sh
 ├── .github/workflows/      # CI/CD GitHub Actions
 │   └── build.yml
 ├── .gitea/workflows/       # CI/CD Gitea Actions
@@ -190,10 +196,9 @@ caramelo-os/
 ## ⚡ Próximos Passos
 
 1. **Testar build real** - Executar build completo e testar ISO em VM
-2. **Melhorar instalador** - Adicionar Calamares como opção gráfica
-3. **Cache de pacotes** - Implementar cache APT persistente entre builds
-4. **Testes automatizados** - QEMU/KVM para validação de boot e instalação
-5. **Documentação** - Guia de instalação em pt-BR completo
+2. **Cache de pacotes** - Implementar cache APT persistente entre builds
+3. **Testes automatizados** - QEMU/KVM para validação de boot e instalação
+4. **Documentação** - Guia de instalação em pt-BR completo
 
 ---
 
