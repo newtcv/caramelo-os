@@ -10,7 +10,7 @@ Caramelo OS é uma distro derivada do Ubuntu que oferece uma experiência limpa 
 - **Flatpak**: Pré-instalado e pré-configurado com Flathub
 - **Firefox**: Instalado do repositório APT oficial da Mozilla (não snap)
 - **Branding Visual**: Logo, wallpaper e tema personalizado
-- **Instalador**: CLI completo com detecção automática BIOS/UEFI
+- **Instalador**: gráfico (Calamares), com opção de linha de comando; BIOS e UEFI
 - **ISO Bootável**: Live CD/USB pronto para usar e instalar
 
 ## 🚀 Como Buildar
@@ -62,7 +62,7 @@ Este passo:
 - Configura o Flatpak com Flathub
 - Instala o Firefox pelo repositório APT da Mozilla
 - Aplica branding visual (logo, wallpaper, tema)
-- Instala o instalador CLI no sistema live
+- Instala o instalador gráfico (Calamares) e o de linha de comando no sistema live
 - Configura a sessão live (o usuário `caramelo` é criado em memória a cada boot e não existe no sistema instalado)
 
 **Tempo medido**: 4 a 9 minutos em uma VM com 6 vCPUs, conforme a velocidade da internet
@@ -80,7 +80,7 @@ sudo ./build/build.sh --desktop=kde --output=./out --apt-cache=/opt/caramelo-os/
 sudo ./build/build.sh --desktop=kde --output=./out --from=branding
 ```
 
-Fases disponíveis para `--from`: `base`, `desktop`, `snap`, `flatpak`, `firefox`, `system`, `live`, `branding`, `installer`, `firstboot`, `cleanup`.
+Fases disponíveis para `--from`: `base`, `desktop`, `snap`, `flatpak`, `firefox`, `system`, `live`, `branding`, `installer`, `cleanup`.
 
 O gerador de ISO usa compressão `zstd` no SquashFS, muito mais rápida que `xz` tanto no build quanto no boot live. Para uma ISO menor, use `SQUASHFS_COMP_LEVEL=19`.
 
@@ -116,17 +116,18 @@ out/
 
 ### 🍮 Instalar no Disco
 
-Ao iniciar o Live CD/USB, abra **"Instalar Caramelo OS"** na barra lateral (GNOME) ou na área de trabalho (KDE) para iniciar o instalador CLI.
+Ao iniciar o Live CD/USB, abra **"Instalar Caramelo OS"** na barra lateral (GNOME) ou na área de trabalho (KDE) para iniciar o instalador gráfico.
 
 O instalador:
-- Detecta automaticamente se o sistema está em modo BIOS ou UEFI
-- Oferece particionamento automático (recomendado) ou manual
-- Copia o sistema completo para o disco
-- Configura usuário, hostname, timezone e locale
-- Instala o bootloader GRUB2
+- Funciona em BIOS e UEFI (com Secure Boot)
+- Formata o disco, instala ao lado de outro sistema, substitui uma partição ou aceita particionamento manual
+- Só altera o disco depois da tela de resumo
+- Pergunta se você quer programas adicionais (LibreOffice, GIMP, Thunderbird, Spotify, Discord, Telegram). **É necessário estar conectado à internet**; se o download falhar, a instalação termina normalmente e os programas são instalados depois, quando houver conexão
+
+Para mudar a lista de programas, edite `config/calamares/modules/netinstall_apps.conf`.
 
 ```bash
-# Ou execute diretamente no terminal:
+# Instalador de linha de comando (sem programas adicionais):
 sudo /usr/local/bin/caramelo-install
 ```
 
@@ -166,13 +167,19 @@ caramelo-os/
 ├── config/             # Configurações da distro
 │   ├── packages/       # Listas de pacotes
 │   ├── flatpak/        # Configuração do Flatpak
+│   ├── calamares/      # Telas, marca e módulos do instalador gráfico
 │   └── skel/           # Arquivos padrão do usuário
 ├── installer/          # Instalador
-│   └── install.sh      # Instalador CLI completo
+│   ├── launch.sh       # Abre o instalador gráfico
+│   ├── install.sh      # Instalador CLI completo
+│   ├── clean-target.sh # Remove as peças live do sistema instalado
+│   ├── install-app.sh  # Instala um programa adicional
+│   └── pending-apps.sh # Instala depois os que falharam
 ├── scripts/            # Scripts de pós-instalação
 │   ├── remove-snap.sh
 │   ├── setup-flatpak.sh
-│   └── first-boot.sh
+│   ├── live-boot-report.sh
+│   └── test-iso.sh
 ├── .github/workflows/  # CI/CD GitHub Actions
 ├── .gitea/workflows/   # CI/CD Gitea Actions
 ├── README.md
@@ -192,7 +199,7 @@ caramelo-os/
 - [x] Branding visual (logo, wallpaper, tema)
 - [x] Instalador CLI
 - [x] CI/CD automatizado (GitHub/Gitea Actions)
-- [ ] Instalador gráfico (Calamares)
+- [x] Instalador gráfico (Calamares)
 - [ ] Testes em VM automatizados
 - [ ] Repositório de pacotes próprio
 - [ ] Documentação completa em pt-BR

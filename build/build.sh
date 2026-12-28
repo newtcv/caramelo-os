@@ -18,7 +18,7 @@ CARAMELO_VERSION="0.1.0"
 APT_CACHE_DIR=""
 FROM_PHASE=""
 FROM_REACHED=0
-PHASES="base desktop snap flatpak firefox system live branding installer firstboot cleanup"
+PHASES="base desktop snap flatpak firefox system live branding installer cleanup"
 
 # Cores
 RED='\033[0;31m'
@@ -388,61 +388,6 @@ setup_branding() {
 }
 
 # ============================================================================
-# SETUP FIRST BOOT
-# ============================================================================
-setup_firstboot() {
-    log_info "Configurando first-boot..."
-    
-    cat > "$CHROOT_DIR/usr/local/bin/caramelo-first-boot" <<'EOF'
-#!/bin/bash
-LOG_FILE="/var/log/caramelo-first-boot.log"
-exec 1> >(tee -a "$LOG_FILE")
-exec 2>&1
-
-echo "=== Caramelo OS First Boot ==="
-echo "Data: $(date)"
-
-apt-get update
-apt-get upgrade -y
-
-flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub \
-    com.spotify.Client \
-    com.discordapp.Discord \
-    org.telegram.desktop \
-    org.libreoffice.LibreOffice \
-    org.mozilla.Thunderbird \
-    org.gimp.GIMP 2>/dev/null || true
-
-echo "First boot concluído!"
-EOF
-    chmod +x "$CHROOT_DIR/usr/local/bin/caramelo-first-boot"
-    
-    cat > "$CHROOT_DIR/etc/systemd/system/caramelo-first-boot.service" <<EOF
-[Unit]
-Description=Caramelo OS First Boot Setup
-After=network-online.target
-Wants=network-online.target
-ConditionKernelCommandLine=!boot=casper
-ConditionPathExists=!/var/lib/caramelo/first-boot-done
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/caramelo-first-boot
-ExecStartPost=/bin/mkdir -p /var/lib/caramelo
-ExecStartPost=/bin/touch /var/lib/caramelo/first-boot-done
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    
-    chroot "$CHROOT_DIR" systemctl enable caramelo-first-boot.service
-    
-    log_ok "First-boot configurado"
-}
-
-# ============================================================================
 # LIMPEZA
 # ============================================================================
 setup_cleanup() {
@@ -478,22 +423,63 @@ setup_cleanup() {
 # ============================================================================
 setup_installer() {
     log_info "Instalando instalador no sistema live..."
-    
-    # Copiar instalador
-    mkdir -p "$CHROOT_DIR/usr/local/bin"
-    cp "$SCRIPT_DIR/../installer/install.sh" "$CHROOT_DIR/usr/local/bin/caramelo-install"
-    chmod +x "$CHROOT_DIR/usr/local/bin/caramelo-install"
+
+    # A limpeza apaga as listas do APT; com --from=installer elas não existem
+    chroot "$CHROOT_DIR" apt-get update
+    chroot "$CHROOT_DIR" apt-get install -y calamares squashfs-tools \
+        qml-module-qtquick2 qml-module-qtquick-window2
+    # O atalho do pacote abriria sem permissão e sem a nossa marca
+    rm -f "$CHROOT_DIR/usr/share/applications/calamares.desktop"
+
+    # Configuração e marca do Calamares
+    local cala="$CHROOT_DIR/etc/calamares"
+    rm -rf "$cala" "$CHROOT_DIR/usr/lib/calamares"
+    mkdir -p "$cala" "$CHROOT_DIR/usr/lib/calamares/modules"
+    cp -r "$PROJECT_ROOT/config/calamares/settings.conf" \
+          "$PROJECT_ROOT/config/calamares/modules" \
+          "$PROJECT_ROOT/config/calamares/branding" "$cala/"
+    cp -r "$PROJECT_ROOT/config/calamares/local/." "$CHROOT_DIR/usr/lib/calamares/modules/"
+    sed -i "s/@VERSION@/$CARAMELO_VERSION/g" "$cala/branding/caramelo/branding.desc"
+
+    # Scripts: instalador gráfico, instalador de terminal e peças comuns
+    local bin="$CHROOT_DIR/usr/local/bin" lib="$CHROOT_DIR/usr/local/lib/caramelo"
+    install -D -m 755 "$PROJECT_ROOT/installer/launch.sh" "$bin/caramelo-installer"
+    install -D -m 755 "$PROJECT_ROOT/installer/install.sh" "$bin/caramelo-install"
+    install -D -m 755 "$PROJECT_ROOT/installer/clean-target.sh" "$lib/clean-target"
+    install -D -m 755 "$PROJECT_ROOT/installer/install-app.sh" "$lib/install-app"
+    install -D -m 755 "$PROJECT_ROOT/installer/pending-apps.sh" "$lib/pending-apps"
+
+    # Programas adicionais que não puderam ser baixados durante a instalação
+    cat > "$CHROOT_DIR/etc/systemd/system/caramelo-pending-apps.service" <<EOF
+[Unit]
+Description=Instala os programas adicionais escolhidos no instalador
+ConditionPathExists=/var/lib/caramelo/pending-apps
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/lib/caramelo/pending-apps
+Restart=on-failure
+RestartSec=2min
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    chroot "$CHROOT_DIR" systemctl enable caramelo-pending-apps.service
     
     # Atalho no menu e na área de trabalho da sessão live. O instalador remove
     # os dois do sistema instalado.
     cat > "$CHROOT_DIR/usr/share/applications/install-caramelo.desktop" <<EOF
 [Desktop Entry]
-Name=Instalar Caramelo OS
-Comment=Instalar Caramelo OS no disco
-Exec=sudo /usr/local/bin/caramelo-install
+Name=Install Caramelo OS
+Name[pt_BR]=Instalar Caramelo OS
+Comment[pt_BR]=Instalar Caramelo OS neste computador
+Exec=/usr/local/bin/caramelo-installer
 Icon=system-software-install
 Type=Application
-Terminal=true
+Terminal=false
+StartupNotify=true
 Categories=System;
 EOF
     install -D -m 755 "$CHROOT_DIR/usr/share/applications/install-caramelo.desktop" \
@@ -575,7 +561,6 @@ main() {
     run_phase "live"      setup_live
     run_phase "branding"  setup_branding
     run_phase "installer" setup_installer
-    run_phase "firstboot" setup_firstboot
     run_phase "cleanup"   setup_cleanup
     
     # Desmontar antes de gerar ISO

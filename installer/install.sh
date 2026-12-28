@@ -347,16 +347,8 @@ configure_system() {
     # Relógio (timezone e locale já vêm configurados na imagem)
     hwclock --systohc || log_warn "Não foi possível ajustar o relógio de hardware"
     
-    # Remover o que só faz sentido na sessão live (antes de criar o usuário,
-    # que herda o /etc/skel)
-    rm -f "$TARGET/usr/share/applications/install-caramelo.desktop" \
-          "$TARGET/etc/skel/Desktop/install-caramelo.desktop" \
-          "$TARGET/usr/local/bin/caramelo-install" \
-          "$TARGET/etc/systemd/system/multi-user.target.wants/caramelo-live-boot-report.service" \
-          "$TARGET/etc/systemd/system/caramelo-live-boot-report.service" \
-          "$TARGET/usr/local/sbin/caramelo-live-boot-report"
-    rmdir "$TARGET/etc/skel/Desktop" 2>/dev/null || true
-    chroot "$TARGET" env DEBIAN_FRONTEND=noninteractive apt-get purge -y casper
+    # Antes de criar o usuário, que herda o /etc/skel
+    /usr/local/lib/caramelo/clean-target "$TARGET"
     
     create_user
     
@@ -409,9 +401,6 @@ install_bootloader() {
 # ============================================================================
 finish() {
     log_step "Finalizando instalação..."
-    
-    # Desabilitar serviço de first-boot
-    chroot "$TARGET" systemctl disable caramelo-first-boot.service 2>/dev/null || true
     
     sync
     cleanup
