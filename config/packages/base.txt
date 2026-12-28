@@ -1,7 +1,32 @@
 # Caramelo OS - Lista de pacotes comuns
 # Instalados em todas as variantes
 
+## Kernel, boot e sessão live
+linux-generic
+initramfs-tools
+casper
+user-setup
+laptop-detect
+os-prober
+plymouth
+
+## GRUB para BIOS e UEFI (o instalador funciona sem internet)
+grub2-common
+grub-pc-bin
+grub-efi-amd64-bin
+grub-efi-amd64-signed
+shim-signed
+efibootmgr
+
+## Usados pelo instalador
+rsync
+parted
+fdisk
+dosfstools
+
 ## Sistema Base
+locales
+tzdata
 systemd
 systemd-sysv
 sudo
@@ -17,11 +42,10 @@ ca-certificates
 
 ## Flatpak
 flatpak
-gnome-software-plugin-flatpak
 
-## Firefox (via repo, não snap)
+## Firefox (repositório da Mozilla, não snap)
 firefox
-firefox-locale-pt
+firefox-l10n-pt-br
 
 ## Multimídia
 vlc
@@ -32,7 +56,6 @@ wireplumber
 
 ## Ferramentas Úteis
 git
-build-essential
 zip
 unzip
 tar
