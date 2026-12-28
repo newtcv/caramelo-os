@@ -121,6 +121,7 @@ Ao iniciar o Live CD/USB, abra **"Instalar Caramelo OS"** na barra lateral (GNOM
 O instalador:
 - Funciona em BIOS e UEFI (com Secure Boot)
 - Formata o disco, instala ao lado de outro sistema, substitui uma partição ou aceita particionamento manual
+- Ao formatar o disco, permite escolher o swap: em arquivo de 2 GB (padrão), em partição de até 8 GB ("Swap (sem hibernação)") ou nenhum
 - Só altera o disco depois da tela de resumo
 - Pergunta se você quer programas adicionais (LibreOffice, GIMP, Thunderbird, Spotify, Discord, Telegram). **É necessário estar conectado à internet**; se o download falhar, a instalação termina normalmente e os programas são instalados depois, quando houver conexão
 
