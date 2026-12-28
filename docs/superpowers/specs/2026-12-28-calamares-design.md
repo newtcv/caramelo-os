@@ -26,5 +26,5 @@ Criptografia de disco, modo OEM e programas adicionais no instalador de terminal
 
 - Extras via Flatpak, o formato padrão da distro: LibreOffice, GIMP, Thunderbird, Spotify, Discord e Telegram.
 - Falha de rede não interrompe a instalação: o programa vai para `/var/lib/caramelo/pending-apps` e um serviço o instala quando houver internet. Isso substitui o `caramelo-first-boot`, que o instalador já desativava.
-- Swap em arquivo de 2 GB, para funcionar igual ao instalar ao lado de outro sistema.
+- Swap em arquivo de 2 GB por padrão, para funcionar igual ao instalar ao lado de outro sistema. Ao formatar o disco, também dá para usar uma partição; onde o Calamares não a cria, o arquivo entra no lugar.
 - A remoção das peças live fica em um script único, usado pelos dois instaladores.
