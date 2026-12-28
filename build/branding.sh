@@ -79,8 +79,6 @@ EOF
         /usr/share/plymouth/themes/default.plymouth default.plymouth \
         /usr/share/plymouth/themes/caramelo/caramelo.plymouth 100 || true
     
-    chroot "$CHROOT_DIR" update-initramfs -u -k all || true
-    
     log_ok "Plymouth configurado"
 }
 
@@ -159,7 +157,7 @@ cursor-theme='Adwaita'
 color-scheme='prefer-dark'
 
 [org/gnome/shell]
-favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Console.desktop', 'org.gnome.Settings.desktop']
+favorite-apps=['install-caramelo.desktop', 'firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Console.desktop', 'org.gnome.Settings.desktop']
 
 [org/gnome/desktop/wm/preferences]
 button-layout='appmenu:minimize,maximize,close'

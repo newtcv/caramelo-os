@@ -23,6 +23,8 @@ adwaita-icon-theme
 gnome-themes-extra
 mutter
 gdm3
+gnome-software
+gnome-software-plugin-flatpak
 
 # Excluir (serão removidos):
 # - gnome-shell-extension-ubuntu-dock

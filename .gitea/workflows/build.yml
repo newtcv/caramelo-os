@@ -25,21 +25,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            debootstrap \
+            mmdebstrap \
             squashfs-tools \
             xorriso \
-            isolinux \
-            syslinux-efi \
-            grub-pc-bin \
-            grub-efi-amd64-bin \
+            grub-common \
             mtools \
-            dosfstools
+            dosfstools \
+            librsvg2-bin
       
       - name: Build system
         run: |
           sudo ./build/build.sh \
             --desktop=${{ matrix.desktop }} \
-            --output=./out
+            --output=./out \
+            --apt-cache=${HOME}/.cache/caramelo-apt-cache
         timeout-minutes: 90
       
       - name: Generate ISO
@@ -50,9 +49,10 @@ jobs:
         timeout-minutes: 30
       
       - name: Verify ISO
+        working-directory: out
         run: |
-          ls -lh out/*.iso
-          sha256sum -c out/*.sha256
+          ls -lh ./*.iso
+          sha256sum -c ./*.sha256
       
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

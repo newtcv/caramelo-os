@@ -3,6 +3,8 @@ set -euo pipefail
 
 # Caramelo OS Build Script
 # Uso: sudo ./build.sh --desktop=[gnome|kde] --output=/path/to/iso
+# Opcional: --apt-cache=/path (cache de pacotes persistente)
+#           --from=<fase> (reexecuta a partir da fase dada; fases anteriores são puladas)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -13,6 +15,10 @@ OUTPUT_DIR="$PROJECT_ROOT/out"
 ARCH="amd64"
 UBUNTU_VERSION="noble"  # 24.04
 CARAMELO_VERSION="0.1.0"
+APT_CACHE_DIR=""
+FROM_PHASE=""
+FROM_REACHED=0
+PHASES="base desktop snap flatpak firefox system live branding installer firstboot cleanup"
 
 # Cores
 RED='\033[0;31m'
@@ -28,6 +34,13 @@ log_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 log_ok()   { echo -e "${GREEN}[OK]${NC}   $*"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_err()  { echo -e "${RED}[ERR]${NC}  $*" >&2; }
+
+# Extrai nomes de pacotes de um arquivo de lista (ignora comentários e vazias)
+package_list() {
+    local file="$1"
+    [[ -f "$file" ]] || { log_err "Lista de pacotes não encontrada: $file"; exit 1; }
+    grep -vE '^\s*(#|$)' "$file" | tr '\n' ' '
+}
 
 # Verificar espaço em disco
 check_disk_space() {
@@ -48,7 +61,7 @@ check_disk_space() {
 
 # Verificar dependências
 check_dependencies() {
-    local deps=("debootstrap" "chroot" "mksquashfs" "xorriso")
+    local deps=("mmdebstrap" "chroot" "mksquashfs" "xorriso")
     local missing=()
     for dep in "${deps[@]}"; do
         if ! command -v "$dep" &>/dev/null; then
@@ -58,7 +71,7 @@ check_dependencies() {
     
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_err "Dependências faltando: ${missing[*]}"
-        log_info "Instale com: sudo apt-get install debootstrap squashfs-tools xorriso"
+        log_info "Instale com: sudo apt-get install mmdebstrap squashfs-tools xorriso"
         exit 1
     fi
     log_ok "Dependências OK"
@@ -68,36 +81,78 @@ check_dependencies() {
 cleanup() {
     if [[ -n "${CHROOT_DIR:-}" && -d "$CHROOT_DIR" ]]; then
         log_warn "Executando cleanup de mounts..."
+        umount -lf "$CHROOT_DIR/var/cache/apt/archives" 2>/dev/null || true
         umount -lf "$CHROOT_DIR/dev" 2>/dev/null || true
         umount -lf "$CHROOT_DIR/proc" 2>/dev/null || true
         umount -lf "$CHROOT_DIR/sys" 2>/dev/null || true
         umount -lf "$CHROOT_DIR/run" 2>/dev/null || true
-        umount -lf "$CHROOT_DIR/tmp" 2>/dev/null || true
     fi
+}
+
+# Garante que os filesystems do chroot estão montados.
+# /run é um tmpfs próprio: com o /run do host visível, os scripts dos pacotes
+# conversam com o systemd e o snapd da máquina que está fazendo o build.
+ensure_mounts() {
+    mountpoint -q "$CHROOT_DIR/dev"  || mount --bind /dev "$CHROOT_DIR/dev"
+    mountpoint -q "$CHROOT_DIR/proc" || mount --bind /proc "$CHROOT_DIR/proc"
+    mountpoint -q "$CHROOT_DIR/sys"  || mount --bind /sys "$CHROOT_DIR/sys"
+    if ! mountpoint -q "$CHROOT_DIR/run"; then
+        mount -t tmpfs -o mode=755 tmpfs "$CHROOT_DIR/run"
+        mkdir -p "$CHROOT_DIR/run/lock" "$CHROOT_DIR/run/systemd/resolve"
+        # Destinos usados pelo symlink /etc/resolv.conf do systemd-resolved
+        cat /etc/resolv.conf > "$CHROOT_DIR/run/systemd/resolve/stub-resolv.conf"
+        cat /etc/resolv.conf > "$CHROOT_DIR/run/systemd/resolve/resolv.conf"
+    fi
+    if [[ ! -L "$CHROOT_DIR/etc/resolv.conf" ]]; then
+        cat /etc/resolv.conf > "$CHROOT_DIR/etc/resolv.conf"
+    fi
+    if [[ -n "$APT_CACHE_DIR" ]] && ! mountpoint -q "$CHROOT_DIR/var/cache/apt/archives"; then
+        log_info "Usando cache APT persistente: $APT_CACHE_DIR"
+        mkdir -p "$APT_CACHE_DIR/partial"
+        mount --bind "$APT_CACHE_DIR" "$CHROOT_DIR/var/cache/apt/archives"
+    fi
+}
+
+# Executa uma fase com marker de progresso.
+# Fases já concluídas são puladas; --from=<fase> reexecuta dela em diante.
+run_phase() {
+    local phase="$1"
+    local func="$2"
+    local marker="$WORK_DIR/.markers/$phase"
+
+    if [[ "$phase" == "$FROM_PHASE" ]]; then
+        FROM_REACHED=1
+    fi
+    if [[ -f "$marker" && $FROM_REACHED -eq 0 ]]; then
+        log_info "Fase '$phase' já concluída; pulando (use --from=$phase para reexecutar)"
+        return 0
+    fi
+
+    if [[ "$phase" != "base" ]]; then
+        ensure_mounts
+    fi
+    log_info "==> Fase: $phase"
+    "$func"
+    mkdir -p "$WORK_DIR/.markers"
+    touch "$marker"
 }
 
 # ============================================================================
 # SETUP BASE
 # ============================================================================
 setup_base() {
-    log_info "Criando base do sistema com debootstrap..."
-    
-    if [[ ! -d "$CHROOT_DIR/bin" ]]; then
-        debootstrap --arch="$ARCH" "$UBUNTU_VERSION" "$CHROOT_DIR" http://archive.ubuntu.com/ubuntu/
+    if [[ ! -d "$CHROOT_DIR/usr/bin" ]]; then
+        log_info "Criando base do sistema com mmdebstrap..."
+        mmdebstrap --mode=root --variant=important --arch="$ARCH" \
+            --components=main,restricted,universe,multiverse \
+            "$UBUNTU_VERSION" "$CHROOT_DIR" \
+            "deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION main restricted universe multiverse" \
+            "deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION-updates main restricted universe multiverse" \
+            "deb http://security.ubuntu.com/ubuntu/ $UBUNTU_VERSION-security main restricted universe multiverse"
     fi
     
-    # Montar sistemas de arquivos
-    mount --bind /dev "$CHROOT_DIR/dev"
-    mount --bind /proc "$CHROOT_DIR/proc"
-    mount --bind /sys "$CHROOT_DIR/sys"
-    mount --bind /run "$CHROOT_DIR/run"
-    
-    # Network
-    if [[ /etc/resolv.conf -ef "$CHROOT_DIR/etc/resolv.conf" ]]; then
-        log_warn "resolv.conf já aponta para o mesmo arquivo; pulando cópia."
-    else
-        cp /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf"
-    fi
+    ensure_mounts
+    setup_build_tweaks
     
     # Repositórios
     cat > "$CHROOT_DIR/etc/apt/sources.list" <<EOF
@@ -107,35 +162,53 @@ deb http://archive.ubuntu.com/ubuntu/ $UBUNTU_VERSION-backports main restricted 
 deb http://security.ubuntu.com/ubuntu/ $UBUNTU_VERSION-security main restricted universe multiverse
 EOF
     
-    # Pacotes base
+    # Antes de instalar qualquer pacote: sem isso o snapd entra como
+    # dependência e o "firefox" do Ubuntu instala o snap durante o build.
+    block_snap
+    setup_mozilla_repo
+    
+    # Pacotes base (fonte de verdade: config/packages/base.txt)
+    local base_pkgs
+    base_pkgs="$(package_list "$PROJECT_ROOT/config/packages/base.txt")"
+    
     chroot "$CHROOT_DIR" apt-get update
-    chroot "$CHROOT_DIR" apt-get install -y \
-        linux-generic \
-        systemd \
-        systemd-sysv \
-        sudo \
-        nano \
-        vim \
-        wget \
-        curl \
-        git \
-        htop \
-        neofetch \
-        flatpak \
-        gnome-software-plugin-flatpak \
-        firefox \
-        libreoffice \
-        thunderbird \
-        gimp \
-        vlc \
-        celluloid \
-        build-essential \
-        casper \
-        discover \
-        laptop-detect \
-        os-prober
+    # shellcheck disable=SC2086
+    chroot "$CHROOT_DIR" apt-get install -y $base_pkgs
     
     log_ok "Base do sistema criada"
+}
+
+# Ajustes válidos só durante o build (desfeitos em setup_cleanup)
+setup_build_tweaks() {
+    # Não iniciar serviços dentro do chroot
+    printf '#!/bin/sh\nexit 101\n' > "$CHROOT_DIR/usr/sbin/policy-rc.d"
+    chmod +x "$CHROOT_DIR/usr/sbin/policy-rc.d"
+    # Sem fsync por arquivo: o chroot é descartável
+    echo "force-unsafe-io" > "$CHROOT_DIR/etc/dpkg/dpkg.cfg.d/99caramelo-build"
+    if [[ -n "$APT_CACHE_DIR" ]]; then
+        echo 'APT::Keep-Downloaded-Packages "true";' > "$CHROOT_DIR/etc/apt/apt.conf.d/99caramelo-build"
+    fi
+}
+
+block_snap() {
+    cat > "$CHROOT_DIR/etc/apt/preferences.d/nosnap.pref" <<'EOF'
+Package: snapd
+Pin: release a=*
+Pin-Priority: -10
+EOF
+}
+
+# Repositório oficial da Mozilla (.deb de verdade, com atualizações via APT)
+setup_mozilla_repo() {
+    install -D -m 644 "$PROJECT_ROOT/config/apt/packages.mozilla.org.asc" \
+        "$CHROOT_DIR/etc/apt/keyrings/packages.mozilla.org.asc"
+    echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" \
+        > "$CHROOT_DIR/etc/apt/sources.list.d/mozilla.list"
+    cat > "$CHROOT_DIR/etc/apt/preferences.d/mozilla.pref" <<'EOF'
+Package: *
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000
+EOF
 }
 
 # ============================================================================
@@ -144,67 +217,23 @@ EOF
 setup_desktop() {
     log_info "Instalando ambiente desktop: $DESKTOP..."
     
+    local desktop_pkgs
+    desktop_pkgs="$(package_list "$PROJECT_ROOT/config/packages/$DESKTOP.txt")"
+    # shellcheck disable=SC2086
+    chroot "$CHROOT_DIR" apt-get install -y $desktop_pkgs
+    
     if [[ "$DESKTOP" == "gnome" ]]; then
-        chroot "$CHROOT_DIR" apt-get install -y \
-            gnome-session \
-            gnome-shell \
-            gnome-terminal \
-            nautilus \
-            gnome-control-center \
-            gnome-settings-daemon \
-            gnome-calculator \
-            gnome-characters \
-            gnome-disk-utility \
-            gnome-system-monitor \
-            gnome-text-editor \
-            gnome-clocks \
-            gnome-weather \
-            gnome-screenshot \
-            eog \
-            evince \
-            file-roller \
-            gedit \
-            adwaita-icon-theme \
-            gnome-themes-extra \
-            mutter \
-            gdm3
-            
-        chroot "$CHROOT_DIR" apt-get autoremove -y \
+        chroot "$CHROOT_DIR" apt-get autoremove -y 2>/dev/null \
             gnome-shell-extension-ubuntu-dock \
             gnome-shell-extension-ubuntu-appindicators \
-            yaru-theme-gnome-shell 2>/dev/null || true
-            
+            yaru-theme-gnome-shell || true
+        
         chroot "$CHROOT_DIR" systemctl enable gdm3
         
     elif [[ "$DESKTOP" == "kde" ]]; then
-        chroot "$CHROOT_DIR" apt-get install -y \
-            kde-plasma-desktop \
-            plasma-workspace \
-            plasma-desktop \
-            plasma-nm \
-            plasma-pa \
-            konsole \
-            dolphin \
-            kate \
-            gwenview \
-            okular \
-            ark \
-            kcalc \
-            kcharselect \
-            kde-spectacle \
-            kinfocenter \
-            systemsettings \
-            plasma-discover \
-            plasma-discover-backend-flatpak \
-            sddm \
-            breeze \
-            oxygen-cursor-theme \
-            oxygen-icon-theme \
-            kde-config-gtk-style
-            
-        chroot "$CHROOT_DIR" apt-get autoremove -y \
-            plasma-discover-backend-snap 2>/dev/null || true
-            
+        chroot "$CHROOT_DIR" apt-get autoremove -y 2>/dev/null \
+            plasma-discover-backend-snap || true
+        
         chroot "$CHROOT_DIR" systemctl enable sddm
     fi
     
@@ -228,12 +257,7 @@ setup_snap_remove() {
     rm -rf "$CHROOT_DIR/snap" "$CHROOT_DIR/var/snap" "$CHROOT_DIR/var/lib/snapd" \
            "$CHROOT_DIR/var/cache/snapd" "$CHROOT_DIR/usr/lib/snapd" "$CHROOT_DIR/root/snap"
     
-    mkdir -p "$CHROOT_DIR/etc/apt/preferences.d"
-    cat > "$CHROOT_DIR/etc/apt/preferences.d/nosnap.pref" <<'EOF'
-Package: snapd
-Pin: release a=*
-Pin-Priority: -10
-EOF
+    block_snap
     
     log_ok "Snap removido"
 }
@@ -245,15 +269,6 @@ setup_flatpak() {
     log_info "Configurando Flatpak..."
     
     chroot "$CHROOT_DIR" flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-    
-    mkdir -p "$CHROOT_DIR/etc/flatpak/remotes.d"
-    cat > "$CHROOT_DIR/etc/flatpak/remotes.d/flathub.flatpakrepo" <<EOF
-[Flatpak Repo]
-Title=Flathub
-URL=https://flathub.org/repo/
-GPGKey=mQINBFlD2sABEADsiUZUOYBg1UdDaZ2OCgNRcvrXmjrXlhkGDT3Oq2Dz/qAPvbRUEfqWpnK
-eD7D6Y1R/8L8e5in2j0H1e++7Ygp0R6+W3Zb1J6eRvy0vd8EfN7J0G2hHK7tZO1nP54zASO
-EOF
     
     log_ok "Flatpak configurado"
 }
@@ -309,16 +324,14 @@ EOF
     chroot "$CHROOT_DIR" ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
     chroot "$CHROOT_DIR" apt-get install -y tzdata
     
-    # Usuário live (sem senha, para auto-login)
-    chroot "$CHROOT_DIR" useradd -m -s /bin/bash -G sudo,audio,video,netdev caramelo
-    # Sem senha para auto-login no live
-    chroot "$CHROOT_DIR" bash -c 'echo "caramelo::" | chpasswd'
-    
-    # Sudo sem senha
-    cat > "$CHROOT_DIR/etc/sudoers.d/caramelo" <<EOF
-%sudo   ALL=(ALL:ALL) NOPASSWD: ALL
+    # Rede cabeada e Wi-Fi gerenciadas pelo NetworkManager
+    mkdir -p "$CHROOT_DIR/etc/netplan"
+    cat > "$CHROOT_DIR/etc/netplan/01-network-manager-all.yaml" <<EOF
+network:
+  version: 2
+  renderer: NetworkManager
 EOF
-    chmod 440 "$CHROOT_DIR/etc/sudoers.d/caramelo"
+    chmod 600 "$CHROOT_DIR/etc/netplan/01-network-manager-all.yaml"
     
     log_ok "Sistema configurado"
 }
@@ -329,25 +342,33 @@ EOF
 setup_live() {
     log_info "Configurando sistema live..."
     
-    # Auto-login para GDM (GNOME)
-    if [[ "$DESKTOP" == "gnome" ]]; then
-        mkdir -p "$CHROOT_DIR/etc/gdm3"
-        cat > "$CHROOT_DIR/etc/gdm3/custom.conf" <<EOF
-[daemon]
-AutomaticLoginEnable=true
-AutomaticLogin=caramelo
+    # O casper cria este usuário a cada boot live, com auto-login e sudo sem
+    # senha, apenas em memória. Nada disso existe na imagem, então nada disso
+    # chega ao sistema instalado.
+    cat > "$CHROOT_DIR/etc/casper.conf" <<EOF
+export USERNAME="caramelo"
+export USERFULLNAME="Caramelo OS Live"
+export HOST="caramelo-os"
+export BUILD_SYSTEM="Ubuntu"
+export FLAVOUR="Caramelo"
 EOF
-    fi
     
-    # Auto-login para SDDM (KDE)
-    if [[ "$DESKTOP" == "kde" ]]; then
-        mkdir -p "$CHROOT_DIR/etc/sddm.conf.d"
-        cat > "$CHROOT_DIR/etc/sddm.conf.d/autologin.conf" <<EOF
-[Autologin]
-User=caramelo
-Session=plasma.desktop
+    # Avisa pela serial quando a sessão gráfica live subiu (scripts/test-iso.sh)
+    install -m 755 "$PROJECT_ROOT/scripts/live-boot-report.sh" \
+        "$CHROOT_DIR/usr/local/sbin/caramelo-live-boot-report"
+    cat > "$CHROOT_DIR/etc/systemd/system/caramelo-live-boot-report.service" <<EOF
+[Unit]
+Description=Caramelo OS live boot report
+ConditionKernelCommandLine=boot=casper
+ConditionVirtualization=vm
+
+[Service]
+ExecStart=/usr/local/sbin/caramelo-live-boot-report
+
+[Install]
+WantedBy=multi-user.target
 EOF
-    fi
+    chroot "$CHROOT_DIR" systemctl enable caramelo-live-boot-report.service
     
     log_ok "Live boot configurado"
 }
@@ -385,7 +406,13 @@ apt-get update
 apt-get upgrade -y
 
 flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub com.spotify.Client com.discordapp.Discord org.telegram.desktop 2>/dev/null || true
+flatpak install -y flathub \
+    com.spotify.Client \
+    com.discordapp.Discord \
+    org.telegram.desktop \
+    org.libreoffice.LibreOffice \
+    org.mozilla.Thunderbird \
+    org.gimp.GIMP 2>/dev/null || true
 
 echo "First boot concluído!"
 EOF
@@ -396,7 +423,7 @@ EOF
 Description=Caramelo OS First Boot Setup
 After=network-online.target
 Wants=network-online.target
-Before=getty@tty1.service
+ConditionKernelCommandLine=!boot=casper
 ConditionPathExists=!/var/lib/caramelo/first-boot-done
 
 [Service]
@@ -422,13 +449,26 @@ setup_cleanup() {
     log_info "Limpando..."
     
     chroot "$CHROOT_DIR" apt-get autoremove -y
-    chroot "$CHROOT_DIR" apt-get clean
-    chroot "$CHROOT_DIR" apt-get autoclean
     
-    rm -rf "$CHROOT_DIR/var/cache/apt/archives/*"
-    rm -rf "$CHROOT_DIR/var/lib/apt/lists/*"
-    rm -rf "$CHROOT_DIR/tmp/*"
-    rm -rf "$CHROOT_DIR/var/tmp/*"
+    if [[ -n "$APT_CACHE_DIR" ]]; then
+        log_info "Cache APT ativo; mantendo pacotes baixados"
+        umount "$CHROOT_DIR/var/cache/apt/archives"
+    fi
+    chroot "$CHROOT_DIR" apt-get clean
+    find "$CHROOT_DIR/var/lib/apt/lists" "$CHROOT_DIR/tmp" "$CHROOT_DIR/var/tmp" -mindepth 1 -delete
+    
+    rm -f "$CHROOT_DIR/usr/sbin/policy-rc.d" \
+          "$CHROOT_DIR/etc/dpkg/dpkg.cfg.d/99caramelo-build" \
+          "$CHROOT_DIR/etc/apt/apt.conf.d/99caramelo-build"
+    
+    # Cada máquina gera o próprio ID no primeiro boot
+    : > "$CHROOT_DIR/etc/machine-id"
+    
+    # Não levar o DNS da máquina de build para a imagem
+    rm -f "$CHROOT_DIR/etc/resolv.conf"
+    if [[ -x "$CHROOT_DIR/usr/lib/systemd/systemd-resolved" ]]; then
+        ln -s ../run/systemd/resolve/stub-resolv.conf "$CHROOT_DIR/etc/resolv.conf"
+    fi
     
     log_ok "Limpeza concluída"
 }
@@ -444,37 +484,25 @@ setup_installer() {
     cp "$SCRIPT_DIR/../installer/install.sh" "$CHROOT_DIR/usr/local/bin/caramelo-install"
     chmod +x "$CHROOT_DIR/usr/local/bin/caramelo-install"
     
-    # Criar atalho na área de trabalho
-    mkdir -p "$CHROOT_DIR/home/caramelo/Desktop"
-    
-    cat > "$CHROOT_DIR/home/caramelo/Desktop/install-caramelo.desktop" <<EOF
+    # Atalho no menu e na área de trabalho da sessão live. O instalador remove
+    # os dois do sistema instalado.
+    cat > "$CHROOT_DIR/usr/share/applications/install-caramelo.desktop" <<EOF
 [Desktop Entry]
-Name=🍮 Instalar Caramelo OS
+Name=Instalar Caramelo OS
 Comment=Instalar Caramelo OS no disco
-Exec=pkexec /usr/local/bin/caramelo-install
+Exec=sudo /usr/local/bin/caramelo-install
 Icon=system-software-install
 Type=Application
 Terminal=true
 Categories=System;
 EOF
-    
-    chmod +x "$CHROOT_DIR/home/caramelo/Desktop/install-caramelo.desktop"
-    chroot "$CHROOT_DIR" chown -R caramelo:caramelo /home/caramelo/Desktop
-    
-    # Instalar dependências do instalador
-    chroot "$CHROOT_DIR" apt-get install -y rsync arch-install-scripts || true
+    install -D -m 755 "$CHROOT_DIR/usr/share/applications/install-caramelo.desktop" \
+        "$CHROOT_DIR/etc/skel/Desktop/install-caramelo.desktop"
     
     log_ok "Instalador configurado"
 }
 # ============================================================================
 main() {
-    echo "🍮 Caramelo OS Build"
-    echo "   Desktop: $DESKTOP"
-    echo "   Arch: $ARCH"
-    echo "   Ubuntu Base: $UBUNTU_VERSION"
-    echo "   Output: $OUTPUT_DIR"
-    echo ""
-    
     # Parse args
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -490,12 +518,25 @@ main() {
                 ARCH="${1#*=}"
                 shift
                 ;;
+            --apt-cache=*)
+                APT_CACHE_DIR="${1#*=}"
+                shift
+                ;;
+            --from=*)
+                FROM_PHASE="${1#*=}"
+                shift
+                ;;
             *)
-                echo "Uso: $0 --desktop=[gnome|kde] --output=/path"
+                echo "Uso: $0 --desktop=[gnome|kde] --output=/path [--apt-cache=/dir] [--from=<fase>]"
                 exit 1
                 ;;
         esac
     done
+    
+    if [[ -n "$FROM_PHASE" && " $PHASES " != *" $FROM_PHASE "* ]]; then
+        log_err "Fase inválida: $FROM_PHASE. Use uma de: $PHASES"
+        exit 1
+    fi
     
     # Validar desktop
     if [[ "$DESKTOP" != "gnome" && "$DESKTOP" != "kde" ]]; then
@@ -503,11 +544,19 @@ main() {
         exit 1
     fi
     
-    # Setup diretórios
-    WORK_DIR="$OUTPUT_DIR/work"
+    echo "🍮 Caramelo OS Build"
+    echo "   Desktop: $DESKTOP"
+    echo "   Arch: $ARCH"
+    echo "   Ubuntu Base: $UBUNTU_VERSION"
+    echo "   Output: $OUTPUT_DIR"
+    echo ""
+    
+    # Setup diretórios (um por variante: os markers de fase não se misturam)
+    mkdir -p "$OUTPUT_DIR"
+    OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+    WORK_DIR="$OUTPUT_DIR/work/$DESKTOP"
     CHROOT_DIR="$WORK_DIR/chroot"
-    ISO_DIR="$WORK_DIR/iso"
-    mkdir -p "$OUTPUT_DIR" "$WORK_DIR" "$CHROOT_DIR" "$ISO_DIR"
+    mkdir -p "$CHROOT_DIR"
     
     # Verificações
     check_disk_space
@@ -516,18 +565,18 @@ main() {
     # Trap para cleanup seguro
     trap cleanup EXIT INT TERM
     
-    # Executar setup em sequência
-    setup_base
-    setup_desktop
-    setup_snap_remove
-    setup_flatpak
-    setup_firefox
-    setup_system
-    setup_live
-    setup_branding
-    setup_installer
-    setup_firstboot
-    setup_cleanup
+    # Executar setup em sequência (com markers de fase)
+    run_phase "base"      setup_base
+    run_phase "desktop"   setup_desktop
+    run_phase "snap"      setup_snap_remove
+    run_phase "flatpak"   setup_flatpak
+    run_phase "firefox"   setup_firefox
+    run_phase "system"    setup_system
+    run_phase "live"      setup_live
+    run_phase "branding"  setup_branding
+    run_phase "installer" setup_installer
+    run_phase "firstboot" setup_firstboot
+    run_phase "cleanup"   setup_cleanup
     
     # Desmontar antes de gerar ISO
     cleanup

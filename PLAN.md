@@ -18,7 +18,7 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 ## 🔍 Análise do Build Atual (build.sh)
 
 ### Pontos Fortes
-- ✅ Uso correto do `debootstrap` para criar base do sistema
+- ✅ Uso do `mmdebstrap` para criar base do sistema
 - ✅ Separação limpa por variantes (gnome/kde via flag)
 - ✅ Remoção adequada do snap (serviços, pacotes, lock via apt preferences)
 - ✅ Configuração do Flatpak com Flathub
@@ -132,10 +132,10 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 - [x] Upload de artefatos
 
 #### 4.2 Testes 🔄
-- [ ] Teste em VM (QEMU/KVM) automatizado
+- [x] Teste em VM (QEMU/KVM) automatizado (`scripts/test-iso.sh`)
 - [ ] Teste de instalação automatizado
 - [ ] Validação de pacotes
-- [ ] Teste de boot (BIOS + UEFI)
+- [x] Teste de boot (BIOS + UEFI)
 
 ---
 
@@ -143,7 +143,7 @@ O Caramelo OS é uma distribuição derivada do Ubuntu 24.04 (Noble) que prioriz
 
 | Componente | Tecnologia | Alternativa |
 |------------|-----------|-------------|
-| Build System | debootstrap + custom scripts | live-build, cubic |
+| Build System | mmdebstrap + custom scripts | live-build, cubic |
 | Bootloader | GRUB2 | Syslinux |
 | Instalador | Calamares | Custom GTK/Qt |
 | Init System | systemd | - |

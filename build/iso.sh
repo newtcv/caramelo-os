@@ -30,12 +30,10 @@ log_err()  { echo -e "${RED}[ERR]${NC}  $*" >&2; }
 # UTILITÁRIOS
 # ============================================================================
 cleanup() {
-    if [[ -n "${ISO_WORK_DIR:-}" && -d "$ISO_WORK_DIR" ]]; then
-        log_warn "Limpando diretório de trabalho ISO..."
-        umount -lf "$ISO_WORK_DIR/chroot/dev" 2>/dev/null || true
-        umount -lf "$ISO_WORK_DIR/chroot/proc" 2>/dev/null || true
-        umount -lf "$ISO_WORK_DIR/chroot/sys" 2>/dev/null || true
-        umount -lf "$ISO_WORK_DIR/chroot/run" 2>/dev/null || true
+    if [[ -n "${CHROOT_DIR:-}" && -d "$CHROOT_DIR" ]]; then
+        umount -lf "$CHROOT_DIR/dev" 2>/dev/null || true
+        umount -lf "$CHROOT_DIR/proc" 2>/dev/null || true
+        umount -lf "$CHROOT_DIR/sys" 2>/dev/null || true
     fi
 }
 
@@ -48,7 +46,7 @@ check_chroot() {
 }
 
 check_dependencies() {
-    local deps=("mksquashfs" "xorriso" "grub-mkimage" "grub-mkstandalone")
+    local deps=("mksquashfs" "xorriso" "grub-mkstandalone" "mkfs.vfat" "mcopy")
     local missing=()
     for dep in "${deps[@]}"; do
         if ! command -v "$dep" &>/dev/null; then
@@ -58,7 +56,7 @@ check_dependencies() {
     
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_err "Dependências faltando: ${missing[*]}"
-        log_info "Instale com: sudo apt-get install syslinux isolinux grub-pc-bin grub-efi-amd64-bin xorriso squashfs-tools"
+        log_info "Instale com: sudo apt-get install grub-common xorriso squashfs-tools mtools dosfstools"
         exit 1
     fi
     log_ok "Dependências OK"
@@ -70,25 +68,30 @@ check_dependencies() {
 prepare_chroot() {
     log_info "Preparando chroot para ISO..."
     
-    # Remontar filesystems
+    KERNEL_VERSION=$(find "$CHROOT_DIR/boot" -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sort -V | tail -1 | sed 's/^vmlinuz-//')
+    if [[ -z "$KERNEL_VERSION" ]]; then
+        log_err "Nenhum kernel encontrado em $CHROOT_DIR/boot"
+        exit 1
+    fi
+    
     mount --bind /dev "$CHROOT_DIR/dev"
     mount --bind /proc "$CHROOT_DIR/proc"
     mount --bind /sys "$CHROOT_DIR/sys"
-    mount --bind /run "$CHROOT_DIR/run"
     
-    # Re-gerar initramfs
-    log_info "Gerando initramfs..."
-    chroot "$CHROOT_DIR" update-initramfs -c -k all || true
+    log_info "Gerando initramfs para kernel $KERNEL_VERSION..."
+    rm -f "$CHROOT_DIR/boot/initrd.img-$KERNEL_VERSION"
+    chroot "$CHROOT_DIR" update-initramfs -c -k "$KERNEL_VERSION"
     
-    # Garantir que o kernel está instalado
-    if [[ ! -f "$CHROOT_DIR/vmlinuz" ]]; then
-        local kernel_version
-        kernel_version=$(ls "$CHROOT_DIR/boot/vmlinuz-"* 2>/dev/null | head -1 | sed 's/.*vmlinuz-//')
-        if [[ -n "$kernel_version" ]]; then
-            cp "$CHROOT_DIR/boot/vmlinuz-$kernel_version" "$CHROOT_DIR/vmlinuz"
-            cp "$CHROOT_DIR/boot/initrd.img-$kernel_version" "$CHROOT_DIR/initrd.img"
+    # mksquashfs não pode ler /proc, /sys e /dev montados: além de inchar a
+    # imagem, a leitura trava.
+    cleanup
+    local dir
+    for dir in dev proc sys run; do
+        if mountpoint -q "$CHROOT_DIR/$dir"; then
+            log_err "$CHROOT_DIR/$dir continua montado"
+            exit 1
         fi
-    fi
+    done
     
     log_ok "Chroot preparado"
 }
@@ -99,18 +102,13 @@ prepare_chroot() {
 setup_iso_structure() {
     log_info "Criando estrutura ISO..."
     
-    # Diretórios
-    mkdir -p "$ISO_DIR/boot/grub"
-    mkdir -p "$ISO_DIR/casper"
-    mkdir -p "$ISO_DIR/isolinux"
-    mkdir -p "$ISO_DIR/EFI/boot"
+    mkdir -p "$ISO_DIR/boot/grub" "$ISO_DIR/casper" "$ISO_DIR/.disk"
     
-    # Copiar kernel e initramfs
-    local kernel_version
-    kernel_version=$(ls "$CHROOT_DIR/boot/vmlinuz-"* 2>/dev/null | head -1 | sed 's/.*vmlinuz-//')
+    cp "$CHROOT_DIR/boot/vmlinuz-$KERNEL_VERSION" "$ISO_DIR/casper/vmlinuz"
+    cp "$CHROOT_DIR/boot/initrd.img-$KERNEL_VERSION" "$ISO_DIR/casper/initrd.img"
     
-    cp "$CHROOT_DIR/boot/vmlinuz-$kernel_version" "$ISO_DIR/casper/vmlinuz"
-    cp "$CHROOT_DIR/boot/initrd.img-$kernel_version" "$ISO_DIR/casper/initrd.img"
+    # O GRUB localiza a mídia por este arquivo
+    echo "Caramelo OS $CARAMELO_VERSION ($DESKTOP) - $ARCH" > "$ISO_DIR/.disk/info"
     
     log_ok "Estrutura ISO criada"
 }
@@ -121,15 +119,28 @@ setup_iso_structure() {
 create_squashfs() {
     log_info "Criando filesystem.squashfs (isso pode demorar)..."
     
+    # zstd: compressão muito mais rápida que xz no build e no boot live.
+    # Nível 3 para builds do dia a dia; use SQUASHFS_COMP_LEVEL=19 em releases
+    # para uma ISO menor, ao custo de mais CPU.
+    #
+    # O kernel fica na imagem: é dela que o instalador copia o sistema. Só o
+    # initrd live sai, porque o instalador gera um próprio. Também ficam de fora
+    # ~150MB de firmware de switches de datacenter, que o linux-firmware obriga
+    # a instalar.
     mksquashfs "$CHROOT_DIR" "$ISO_DIR/casper/filesystem.squashfs" \
-        -comp xz \
-        -e boot \
-        -e var/cache/apt/archives \
-        -e var/lib/apt/lists \
-        -e tmp \
-        -e var/tmp \
-        -e "*.iso" \
-        -e "*.tar.gz"
+        -noappend \
+        -no-progress \
+        -comp zstd \
+        -Xcompression-level "${SQUASHFS_COMP_LEVEL:-3}" \
+        -b 1M \
+        -wildcards \
+        -e 'boot/initrd.img-*' \
+           'usr/lib/firmware/mellanox/mlxsw_spectrum*' \
+           'usr/lib/firmware/mrvl/prestera' \
+           'var/cache/apt/archives/*' \
+           'var/lib/apt/lists/*' \
+           'tmp/*' \
+           'var/tmp/*'
     
     local squash_size
     squash_size=$(du -h "$ISO_DIR/casper/filesystem.squashfs" | cut -f1)
@@ -142,41 +153,41 @@ create_squashfs() {
 setup_grub() {
     log_info "Configurando GRUB2..."
     
-    # GRUB config
+    local args="boot=casper locale=pt_BR.UTF-8 console-setup/layoutcode=br"
     cat > "$ISO_DIR/boot/grub/grub.cfg" <<EOF
 set timeout=10
 set default=0
 
-# Cores
 set menu_color_normal=white/black
 set menu_color_highlight=black/light-gray
 
-# Título
-menuentry "🍮 Caramelo OS $CARAMELO_VERSION ($DESKTOP)" {
-    linux /casper/vmlinuz boot=casper quiet splash ---
+menuentry "Caramelo OS $CARAMELO_VERSION ($DESKTOP)" {
+    linux /casper/vmlinuz $args quiet splash ---
     initrd /casper/initrd.img
 }
 
-menuentry "🍮 Caramelo OS $CARAMELO_VERSION ($DESKTOP) (modo seguro)" {
-    linux /casper/vmlinuz boot=casper nomodeset quiet splash ---
+menuentry "Caramelo OS $CARAMELO_VERSION ($DESKTOP) - modo seguro de video" {
+    linux /casper/vmlinuz $args nomodeset ---
     initrd /casper/initrd.img
-}
-
-menuentry "🔧 Memtest86+" {
-    linux16 /boot/memtest86+.bin
 }
 EOF
     
-    # Configurar casper
-    cat > "$ISO_DIR/isolinux/isolinux.cfg" <<EOF
-DEFAULT caramelo
-LABEL caramelo
-  MENU LABEL 🍮 Caramelo OS $CARAMELO_VERSION ($DESKTOP)
-  KERNEL /casper/vmlinuz
-  APPEND initrd=/casper/initrd.img boot=casper quiet splash ---
-TIMEOUT 100
-UI gfxboot bootlogo
+    # BIOS: GRUB embutido em uma imagem El Torito
+    local grub_pc="$CHROOT_DIR/usr/lib/grub/i386-pc"
+    cat > "$ISO_WORK_DIR/bios.cfg" <<'EOF'
+search --no-floppy --set=root --file /.disk/info
+set prefix=($root)/boot/grub
+configfile /boot/grub/grub.cfg
 EOF
+    grub-mkstandalone \
+        --directory="$grub_pc" \
+        --format=i386-pc \
+        --output="$ISO_WORK_DIR/core.img" \
+        --install-modules="linux normal iso9660 biosdisk memdisk search search_fs_file tar ls configfile" \
+        --modules="linux normal iso9660 biosdisk search search_fs_file configfile" \
+        --locales="" --fonts="" --themes="" \
+        "boot/grub/grub.cfg=$ISO_WORK_DIR/bios.cfg"
+    cat "$grub_pc/cdboot.img" "$ISO_WORK_DIR/core.img" > "$ISO_DIR/boot/grub/bios.img"
     
     log_ok "GRUB configurado"
 }
@@ -187,32 +198,20 @@ EOF
 setup_uefi() {
     log_info "Configurando UEFI..."
     
-    # Criar imagem EFI bootável
-    mkdir -p "$ISO_WORK_DIR/efi-boot"
-    dd if=/dev/zero of="$ISO_WORK_DIR/efi-boot/efiboot.img" bs=1M count=10
-    mkfs.vfat -F 32 "$ISO_WORK_DIR/efi-boot/efiboot.img" >/dev/null 2>&1 || \
-        mkfs.fat -F 32 "$ISO_WORK_DIR/efi-boot/efiboot.img" >/dev/null 2>&1
+    # shim e GRUB assinados pela Canonical, os mesmos da ISO do Ubuntu: o boot
+    # funciona também com Secure Boot. O gcdx64 é a variante para mídia óptica,
+    # que procura /.disk/info e carrega /boot/grub/grub.cfg.
+    local shim="$CHROOT_DIR/usr/lib/shim/shimx64.efi.signed.latest"
+    [[ -f "$shim" ]] || shim="$CHROOT_DIR/usr/lib/shim/shimx64.efi.signed"
     
-    mkdir -p "$ISO_WORK_DIR/efi-mount"
-    mount -o loop "$ISO_WORK_DIR/efi-boot/efiboot.img" "$ISO_WORK_DIR/efi-mount"
-    
-    # Instalar GRUB EFI
-    grub-install --target=x86_64-efi \
-        --efi-directory="$ISO_WORK_DIR/efi-mount" \
-        --boot-directory="$ISO_DIR/boot" \
-        --removable \
-        --no-nvram \
-        --no-bootloader-id \
-        2>/dev/null || true
-    
-    # Copiar arquivo EFI
-    if [[ -f "$ISO_WORK_DIR/efi-mount/EFI/boot/bootx64.efi" ]]; then
-        mkdir -p "$ISO_DIR/EFI/boot"
-        cp "$ISO_WORK_DIR/efi-mount/EFI/boot/bootx64.efi" "$ISO_DIR/EFI/boot/"
-    fi
-    
-    umount "$ISO_WORK_DIR/efi-mount" 2>/dev/null || true
-    rm -rf "$ISO_WORK_DIR/efi-mount"
+    # O firmware exige uma partição FAT, não o .efi solto dentro da ISO
+    EFI_IMG="$ISO_WORK_DIR/efiboot.img"
+    rm -f "$EFI_IMG"
+    mkfs.vfat -C -F 16 -n CARAMELOEFI "$EFI_IMG" 10240 >/dev/null
+    mmd -i "$EFI_IMG" ::/EFI ::/EFI/BOOT
+    mcopy -i "$EFI_IMG" "$shim" ::/EFI/BOOT/BOOTX64.EFI
+    mcopy -i "$EFI_IMG" "$CHROOT_DIR/usr/lib/shim/mmx64.efi" ::/EFI/BOOT/mmx64.efi
+    mcopy -i "$EFI_IMG" "$CHROOT_DIR/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" ::/EFI/BOOT/grubx64.efi
     
     log_ok "UEFI configurado"
 }
@@ -225,28 +224,31 @@ generate_iso() {
     
     local iso_name="caramelo-os-${CARAMELO_VERSION}-${DESKTOP}-${ARCH}.iso"
     local iso_path="$OUTPUT_DIR/$iso_name"
+    rm -f "$iso_path" "$iso_path.sha256"
     
-    # Copiar bootloader files
-    if [[ -f /usr/lib/ISOLINUX/isolinux.bin ]]; then
-        cp /usr/lib/ISOLINUX/isolinux.bin "$ISO_DIR/isolinux/"
-    fi
-    if [[ -f /usr/lib/syslinux/modules/bios/ldlinux.c32 ]]; then
-        cp /usr/lib/syslinux/modules/bios/ldlinux.c32 "$ISO_DIR/isolinux/"
-    fi
+    # Conferido pelo casper-md5check no boot live
+    (cd "$ISO_DIR" && find . -type f ! -name md5sum.txt ! -path ./boot/grub/bios.img -print0 |
+        sort -z | xargs -0 md5sum > "$ISO_WORK_DIR/md5sum.txt")
+    mv "$ISO_WORK_DIR/md5sum.txt" "$ISO_DIR/md5sum.txt"
     
-    # Gerar ISO com xorriso
+    # Mesmo layout da ISO oficial do Ubuntu: híbrida para USB e DVD, com a
+    # imagem EFI anexada como partição GPT.
     xorriso -as mkisofs \
-        -iso-level 3 \
-        -full-iso9660-filenames \
-        -volid "CARAMELO_OS" \
-        -eltorito-boot isolinux/isolinux.bin \
-        -eltorito-catalog isolinux/isolinux.cat \
-        -no-emul-boot -boot-load-size 4 -boot-info-table \
-        --eltorito-alt-boot \
-        -e EFI/boot/bootx64.efi \
-        -no-emul-boot -isohybrid-gpt-basdat \
-        -isohybrid-mbr /usr/lib/ISOLINUX/isohdpfx.bin \
-        -output "$iso_path" \
+        -r -J -joliet-long -iso-level 3 \
+        -V "CARAMELO_OS" \
+        --grub2-mbr "$CHROOT_DIR/usr/lib/grub/i386-pc/boot_hybrid.img" \
+        -partition_offset 16 \
+        --mbr-force-bootable \
+        -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$EFI_IMG" \
+        -appended_part_as_gpt \
+        -iso_mbr_part_type a2a0d0ebe5b9334487c068b6b72699c7 \
+        -c /boot.catalog \
+        -b /boot/grub/bios.img \
+        -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+        -eltorito-alt-boot \
+        -e '--interval:appended_partition_2:::' \
+        -no-emul-boot \
+        -o "$iso_path" \
         "$ISO_DIR"
     
     if [[ -f "$iso_path" ]]; then
@@ -268,12 +270,6 @@ generate_iso() {
 # MAIN
 # ============================================================================
 main() {
-    echo "💿 Caramelo OS ISO Generator"
-    echo "   Desktop: $DESKTOP"
-    echo "   Arch: $ARCH"
-    echo "   Output: $OUTPUT_DIR"
-    echo ""
-    
     # Parse args
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -292,8 +288,20 @@ main() {
         esac
     done
     
+    if [[ ! -d "$OUTPUT_DIR" ]]; then
+        log_err "Diretório de saída não encontrado: $OUTPUT_DIR"
+        exit 1
+    fi
+    OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+    
+    echo "💿 Caramelo OS ISO Generator"
+    echo "   Desktop: $DESKTOP"
+    echo "   Arch: $ARCH"
+    echo "   Output: $OUTPUT_DIR"
+    echo ""
+    
     # Diretórios
-    WORK_DIR="$OUTPUT_DIR/work"
+    WORK_DIR="$OUTPUT_DIR/work/$DESKTOP"
     CHROOT_DIR="$WORK_DIR/chroot"
     ISO_WORK_DIR="$WORK_DIR/iso-work"
     ISO_DIR="$ISO_WORK_DIR/iso-root"
